@@ -168,7 +168,7 @@ progress::-moz-progress-bar { background: var(--poste); }
   .fechas div { grid-template-columns: 7.6rem 1fr; }
   #globo { max-width: 12rem; font-size: 15px; }
   #hud .losa { top: 14px; padding: 28px 18px 16px; }
-  .paseando #aviso { bottom: auto; top: 214px; }
+  .paseando #aviso { bottom: 184px; }
 }
 @media (max-height: 560px) and (orientation: landscape) { .losa { padding: 28px 24px 20px; } h2 { font-size: 28px; } .entrada { font-size: 17px; } }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
