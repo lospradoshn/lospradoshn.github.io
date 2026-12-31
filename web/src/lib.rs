@@ -1,0 +1,469 @@
+//! La maqueta en el navegador: arranque, eventos y ciclo de dibujo.
+
+mod app;
+mod clima;
+mod dom;
+mod escena;
+mod gl;
+mod postal;
+mod sonido;
+
+use app::*;
+use dom::*;
+use escena::*;
+use mundo::mates::*;
+use std::cell::RefCell;
+use wasm_bindgen::prelude::*;
+use web_sys::{Event, HtmlCanvasElement, HtmlDialogElement, HtmlElement, KeyboardEvent, PointerEvent, UrlSearchParams};
+
+thread_local! {
+    static CICLO: RefCell<Option<Closure<dyn FnMut(f64)>>> = const { RefCell::new(None) };
+}
+
+fn sin_maqueta(por: &str) {
+    falla(&format!("La maqueta 3D no se pudo mostrar: {por}"));
+    clase(&cuerpo(), "lista", false);
+    clase(&cuerpo(), "sin-maqueta", true);
+}
+
+#[wasm_bindgen(start)]
+pub fn arranca() {
+    std::panic::set_hook(Box::new(|i| sin_maqueta(&i.to_string())));
+    if let Err(e) = prepara() {
+        sin_maqueta(&e.as_string().unwrap_or_else(|| format!("{e:?}")));
+    }
+    copia_correo();
+}
+
+fn parametros() -> UrlSearchParams {
+    UrlSearchParams::new_with_str(&ventana().location().search().unwrap_or_default()).unwrap_throw()
+}
+
+/// Escoge cuánto detalle dibujar según el equipo. Después la fluidez real ajusta la resolución.
+fn calidad(gl: &gl::Gl) -> Calidad {
+    match parametros().get("calidad").as_deref() {
+        Some("alta") => return Calidad::ALTA,
+        Some("media") => return Calidad::MEDIA,
+        Some("baja") => return Calidad::BAJA,
+        _ => {}
+    }
+    let nav = ventana().navigator();
+    let num = |k: &str| js_sys::Reflect::get(&nav, &k.into()).ok().and_then(|v| v.as_f64());
+    let (nucleos, memoria) = (num("hardwareConcurrency").unwrap_or(4.0), num("deviceMemory").unwrap_or(6.0));
+    let tarjeta = gl
+        .get_extension("WEBGL_debug_renderer_info")
+        .ok()
+        .flatten()
+        .and_then(|_| gl.get_parameter(0x9246).ok())
+        .and_then(|v| v.as_string())
+        .unwrap_or_default()
+        .to_lowercase();
+    if ["swiftshader", "llvmpipe", "basic render"].iter().any(|s| tarjeta.contains(s)) {
+        return Calidad { puntos: 0.35, ..Calidad::BAJA };
+    }
+    if cumple("(pointer: coarse)") {
+        return if nucleos <= 6.0 || memoria <= 4.0 { Calidad::BAJA } else { Calidad { puntos: 1.1, pasto: 90, ..Calidad::MEDIA } };
+    }
+    if tarjeta.contains("intel") || nucleos <= 4.0 { Calidad::MEDIA } else { Calidad::ALTA }
+}
+
+fn prepara() -> Result<(), JsValue> {
+    let lienzo: HtmlCanvasElement = id("maqueta").dyn_into()?;
+    let op = js_sys::Object::new();
+    for k in ["antialias", "alpha", "depth", "stencil"] {
+        js_sys::Reflect::set(&op, &k.into(), &false.into())?;
+    }
+    js_sys::Reflect::set(&op, &"powerPreference".into(), &"high-performance".into())?;
+    let gl: gl::Gl = lienzo.get_context_with_context_options("webgl2", &op)?.ok_or("el navegador no tiene WebGL2")?.dyn_into()?;
+    let q = calidad(&gl);
+    let escena = Escena::new(gl, q)?;
+    escucha(&lienzo, "webglcontextlost", |e: Event| {
+        e.prevent_default();
+        APP.with(|a| a.replace(None));
+        sin_maqueta("se perdió la tarjeta gráfica");
+    });
+    paso(escena, lienzo, 0);
+    Ok(())
+}
+
+/// Arma la maqueta un paso por cuadro, para que la página siga respondiendo.
+fn paso(mut e: Escena, lienzo: HtmlCanvasElement, i: usize) {
+    let total = PASOS.len();
+    let avance = |n: usize, s: &str| {
+        texto(&id("carga-dice"), s);
+        id("avance").unchecked_into::<web_sys::HtmlProgressElement>().set_value(n as f64 / total as f64 * 100.0);
+    };
+    let espera = if i < total { 0 } else { 16 };
+    // El último paso ya dibuja: antes hay que esperar a que la tarjeta termine de compilar.
+    if i == total - 1 && !e.compilada() {
+        avance(i, "Puliendo la luz");
+        return luego(60, move || paso(e, lienzo, i));
+    }
+    if i == total - 1
+        && let Err(x) = e.revisa()
+    {
+        return sin_maqueta(&x);
+    }
+    if i < total {
+        PASOS[i].1(&mut e);
+        avance(i + 1, PASOS.get(i + 1).map_or("Lista", |p| p.0));
+        return luego(espera, move || paso(e, lienzo, i + 1));
+    }
+    lista(e, lienzo);
+}
+
+fn lista(e: Escena, lienzo: HtmlCanvasElement) {
+    let mut a = App::new(e, lienzo);
+    let fijo = direccion(&mut a);
+    APP.with(|x| x.replace(Some(a)));
+    eventos();
+    pide_clima();
+    let mut n = 0;
+    CICLO.with(|c| {
+        c.replace(Some(Closure::new(move |t: f64| {
+            con(|a| a.cuadro(t));
+            n += 1;
+            if n == 2 {
+                clase(&cuerpo(), "lista", true);
+                id("mandos").set_hidden(false);
+                id("pasea").set_hidden(false);
+            }
+            if fijo > 0 && n >= fijo {
+                anota("cuadro listo");
+                return;
+            }
+            siguiente();
+        })))
+    });
+    siguiente();
+}
+
+fn siguiente() {
+    CICLO.with(|c| {
+        if let Some(f) = c.borrow().as_ref() {
+            let _ = ventana().request_animation_frame(f.as_ref().unchecked_ref());
+        }
+    });
+}
+
+/// La dirección puede traer una vista: ?toma=3&hora=18.2&clima=3. Con `fijo` se detiene, para hacer capturas.
+fn direccion(a: &mut App) -> u32 {
+    let q = parametros();
+    let num = |k: &str| q.get(k).and_then(|v| v.parse::<f32>().ok());
+    if let Some(h) = num("hora") {
+        a.hora = Some(h.clamp(0.0, 23.99));
+        entrada("hora").set_value(&h.to_string());
+    }
+    if let Some(c) = num("clima") {
+        a.modo_clima = (c as u8).min(3);
+        if let Ok(Some(r)) = doc().query_selector(&format!("input[name=clima][value=\"{}\"]", a.modo_clima)) {
+            r.unchecked_into::<web_sys::HtmlInputElement>().set_checked(true);
+        }
+    }
+    if let Some(c) = num("casas") {
+        a.avance_meta = sat(c / 100.0);
+        entrada("casas").set_value(&c.to_string());
+    }
+    let cam: Vec<f32> = q.get("cam").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+    if let [x, y, z, a1, b1, c1, f] = cam[..] {
+        a.fija = Some(Camara {
+            ojo: v3(x, y, z),
+            mira: v3(a1, b1, c1),
+            fov: f.to_radians(),
+            corre: v2(num("cx").unwrap_or(0.0), num("cy").unwrap_or(0.0)),
+            foco: [0.5, 0.15, num("foco").unwrap_or(0.0)],
+        });
+    }
+    a.p_fijo = num("toma");
+    if let Some(k) = num("escala") {
+        a.escala_fija(k.clamp(0.2, 2.0));
+    }
+    let fijo = num("fijo").map_or(0, |v| (v as u32).max(3));
+    if fijo > 0 {
+        a.asienta();
+        a.t = num("t").unwrap_or(2.0);
+    }
+    let medir = num("medir").unwrap_or(0.0) as usize;
+    if medir > 0 {
+        mide(a, medir, &q.get("omite").unwrap_or_default());
+    }
+    if num("paseo").is_some() {
+        luego(300, || {
+            con(|a| a.empieza_paseo());
+        });
+    }
+    fijo
+}
+
+/// Tiempo de la tarjeta gráfica por cuadro, con y sin cada parte. Intercala los casos para que el calor no los distorsione.
+fn mide(a: &mut App, n: usize, omite: &str) {
+    use gl::Gl;
+    const TIEMPO: u32 = 0x88BF;
+    let casos: Vec<u32> = std::iter::once(0).chain(omite.split(',').filter_map(|x| x.parse().ok())).collect();
+    let gl = a.e.gl.clone();
+    let hay = matches!(gl.get_extension("EXT_disjoint_timer_query_webgl2"), Ok(Some(_)));
+    let mut punto = [0u8; 4];
+    let (mut cpu, mut qs) = (Vec::new(), Vec::new());
+    a.asienta();
+    for i in 0..n {
+        for (k, c) in casos.iter().enumerate() {
+            a.e.omite = *c;
+            let q = gl.create_query();
+            if let Some(q) = q.as_ref().filter(|_| hay) {
+                gl.begin_query(TIEMPO, q);
+            }
+            let t = reloj();
+            a.cuadro(t);
+            let gasto = reloj() - t;
+            if hay {
+                gl.end_query(TIEMPO);
+            }
+            if i > 2 {
+                cpu.push(gasto);
+                qs.push((k, q));
+            }
+        }
+        // Leer un punto obliga a terminar lo pendiente.
+        let _ = gl.read_pixels_with_opt_u8_array(0, 0, 1, 1, Gl::RGBA, Gl::UNSIGNED_BYTE, Some(&mut punto));
+    }
+    a.e.omite = 0;
+    let donde = format!("medida {}x{} hojas {}", a.e.ancho, a.e.alto, a.e.calidad.hojas);
+    cpu.sort_by(f64::total_cmp);
+    anota(&format!("{donde} procesador {:.1} ms{}", cpu[cpu.len() / 2], if hay { "" } else { " (sin reloj de tarjeta)" }));
+    luego(900, move || {
+        for (k, c) in casos.iter().enumerate() {
+            let mut t: Vec<f64> = qs
+                .iter()
+                .filter(|q| q.0 == k)
+                .filter_map(|q| q.1.as_ref())
+                .filter_map(|q| gl.get_query_parameter(q, Gl::QUERY_RESULT).as_f64())
+                .map(|v| v / 1e6)
+                .collect();
+            t.sort_by(f64::total_cmp);
+            if !t.is_empty() {
+                anota(&format!("{donde} tarjeta, omite {c}: {:.1} ms", t[t.len() / 2]));
+            }
+        }
+        anota("medida fin");
+    });
+}
+
+fn pide_clima() {
+    wasm_bindgen_futures::spawn_local(async {
+        // Si el servicio no responde, la maqueta sigue con un día típico.
+        if let Ok(d) = clima::trae().await {
+            con(|a| {
+                let primera = a.dato.is_none();
+                a.dato = Some(d);
+                if primera && a.modo_clima == 0 && a.t < 4.0 {
+                    a.asienta();
+                }
+            });
+        }
+    });
+    luego(15 * 60_000, pide_clima);
+}
+
+fn copia_correo() {
+    let b = id("copia");
+    let b2 = b.clone();
+    escucha(&b, "click", move |_: Event| {
+        let correo = b2.dataset().get("correo").unwrap_or_default();
+        let p = ventana().navigator().clipboard().write_text(&correo);
+        let b3 = b2.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let bien = wasm_bindgen_futures::JsFuture::from(p).await.is_ok();
+            texto(&b3, if bien { "Correo copiado" } else { "No se pudo copiar" });
+            luego(2200, move || texto(&b3, "Copiar correo"));
+        });
+    });
+}
+
+fn tecla(e: &KeyboardEvent) -> u8 {
+    match e.code().as_str() {
+        "ArrowUp" | "KeyW" => 1,
+        "ArrowDown" | "KeyS" => 2,
+        "ArrowLeft" | "KeyA" => 4,
+        "ArrowRight" | "KeyD" => 8,
+        _ => 0,
+    }
+}
+
+fn eventos() {
+    let w = ventana();
+    escucha(&w, "resize", |_: Event| {
+        con(|a| a.mide());
+    });
+    // Las letras y la barra del navegador cambian las alturas después de cargar.
+    luego(1200, || {
+        con(|a| a.mide());
+    });
+    escucha(&w, "pointermove", |e: PointerEvent| {
+        if e.pointer_type() == "mouse" {
+            let (x, y) = (ventana().inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1.0), ventana().inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(1.0));
+            con(|a| a.raton_meta = v2((e.client_x() as f64 / x * 2.0 - 1.0) as f32, (1.0 - e.client_y() as f64 / y * 2.0) as f32));
+        }
+    });
+
+    // ---- hora y clima
+    let abre = id("abre-mandos");
+    escucha(&abre, "click", |_: Event| {
+        let t = id("tablero");
+        let ver = t.hidden();
+        t.set_hidden(!ver);
+        let b = id("abre-mandos");
+        let _ = b.set_attribute("aria-expanded", if ver { "true" } else { "false" });
+        texto(&b, if ver { "Cerrar" } else { "Hora y clima" });
+    });
+    escucha(&id("hora"), "input", |_: Event| {
+        let h = entrada("hora").value_as_number() as f32;
+        con(|a| a.hora = Some(h));
+    });
+    escucha(&id("casas"), "input", |_: Event| {
+        let v = entrada("casas").value_as_number() as f32;
+        con(|a| a.avance_meta = v / 100.0);
+    });
+    let radios = doc().query_selector_all("input[name=clima]").unwrap_throw();
+    for i in 0..radios.length() {
+        let r: web_sys::HtmlInputElement = radios.item(i).unwrap_throw().unchecked_into();
+        let r2 = r.clone();
+        escucha(&r, "change", move |_: Event| {
+            let v = r2.value().parse().unwrap_or(0);
+            con(|a| a.modo_clima = v);
+            id("caja-peces").set_hidden(v != 3);
+        });
+    }
+    escucha(&id("ahora-mismo"), "click", |_: Event| {
+        con(|a| {
+            a.hora = None;
+            a.modo_clima = 0;
+            entrada("hora").set_value(&format!("{:.1}", mundo::cielo::hora_local(js_sys::Date::now())));
+        });
+        if let Ok(Some(r)) = doc().query_selector("input[name=clima][value=\"0\"]") {
+            r.unchecked_into::<web_sys::HtmlInputElement>().set_checked(true);
+        }
+        id("caja-peces").set_hidden(true);
+    });
+    entrada("hora").set_value(&format!("{:.1}", con(|a| a.hora).flatten().unwrap_or_else(|| mundo::cielo::hora_local(js_sys::Date::now()))));
+    escucha(&id("peces"), "click", |_: Event| {
+        con(|a| a.llueven_peces());
+    });
+    escucha(&id("sonido"), "click", |_: Event| {
+        con(|a| {
+            if a.sonido.is_none() {
+                a.sonido = sonido::Sonido::new().ok();
+            }
+            if let Some(s) = &mut a.sonido {
+                let si = !s.activo;
+                s.enciende(si);
+                let _ = id("sonido").set_attribute("aria-pressed", if si { "true" } else { "false" });
+            }
+        });
+    });
+    escucha(&id("postal"), "click", |_: Event| {
+        if let Some(Err(e)) = con(|a| a.postal()) {
+            falla(&format!("{e:?}"));
+        }
+    });
+    escucha(&id("cierra"), "click", |_: Event| id("visor").unchecked_into::<HtmlDialogElement>().close());
+
+    // ---- paseo
+    escucha(&id("pasea"), "click", |_: Event| {
+        con(|a| a.empieza_paseo());
+    });
+    escucha(&id("salir"), "click", |_: Event| {
+        con(|a| a.termina_paseo());
+    });
+    escucha(&w, "keydown", |e: KeyboardEvent| {
+        con(|a| {
+            if a.paseo.is_none() {
+                return;
+            }
+            let k = tecla(&e);
+            a.teclas |= k;
+            match e.code().as_str() {
+                "Space" => {
+                    // En un botón, la barra espaciadora debe seguir activándolo.
+                    let en_boton = doc().active_element().is_some_and(|x| x.tag_name() == "BUTTON" && x.id() != "salir");
+                    if !en_boton {
+                        e.prevent_default();
+                        a.salta = true;
+                    }
+                }
+                "Escape" => a.termina_paseo(),
+                _ if k > 0 => {
+                    e.prevent_default();
+                    // Al empezar a correr, el foco sale del botón de terminar.
+                    if let Some(x) = doc().active_element() {
+                        let _ = x.unchecked_into::<HtmlElement>().blur();
+                    }
+                }
+                _ => {}
+            }
+        });
+    });
+    escucha(&w, "keyup", |e: KeyboardEvent| {
+        con(|a| a.teclas &= !tecla(&e));
+    });
+    escucha(&w, "blur", |_: Event| {
+        con(|a| a.teclas = 0);
+    });
+    let lienzo = id("maqueta");
+    let arrastra: std::rc::Rc<std::cell::Cell<Option<(i32, i32, i32)>>> = Default::default();
+    let (d1, d2) = (arrastra.clone(), arrastra.clone());
+    escucha(&lienzo, "pointerdown", move |e: PointerEvent| d1.set(Some((e.pointer_id(), e.client_x(), e.client_y()))));
+    escucha(&w, "pointermove", move |e: PointerEvent| {
+        if let Some((n, x, y)) = d2.get().filter(|d| d.0 == e.pointer_id()) {
+            d2.set(Some((n, e.client_x(), e.client_y())));
+            con(|a| {
+                if let Some(p) = &mut a.paseo {
+                    p.yaw += (e.client_x() - x) as f32 * 0.0062;
+                    p.pitch = (p.pitch + (e.client_y() - y) as f32 * 0.0042).clamp(-0.12, 1.05);
+                }
+            });
+        }
+    });
+    for t in ["pointerup", "pointercancel"] {
+        let d = arrastra.clone();
+        escucha(&w, t, move |e: PointerEvent| {
+            if d.get().is_some_and(|x| x.0 == e.pointer_id()) {
+                d.set(None);
+            }
+        });
+    }
+    // Palanca para el dedo.
+    let palanca = id("palanca");
+    let mueve = |e: &PointerEvent| {
+        let p = id("palanca");
+        let r = p.get_bounding_client_rect();
+        let m = r.width() as f32 * 0.5;
+        let mut d = v2(e.client_x() as f32 - r.left() as f32 - m, e.client_y() as f32 - r.top() as f32 - m) / m;
+        if d.len() > 1.0 {
+            d = d.norm();
+        }
+        if let Some(i) = p.first_element_child() {
+            estilo(i.unchecked_ref(), "transform", &format!("translate({:.0}px,{:.0}px)", d.x * m * 0.6, d.y * m * 0.6));
+        }
+        con(|a| a.palanca = v2(d.x, -d.y));
+    };
+    escucha(&palanca, "pointerdown", move |e: PointerEvent| {
+        let _ = id("palanca").set_pointer_capture(e.pointer_id());
+        mueve(&e);
+    });
+    escucha(&palanca, "pointermove", move |e: PointerEvent| {
+        if id("palanca").has_pointer_capture(e.pointer_id()) {
+            mueve(&e);
+        }
+    });
+    for t in ["pointerup", "pointercancel"] {
+        escucha(&palanca, t, |_: Event| {
+            if let Some(i) = id("palanca").first_element_child() {
+                estilo(i.unchecked_ref(), "transform", "none");
+            }
+            con(|a| a.palanca = V2::default());
+        });
+    }
+    escucha(&id("brinca"), "pointerdown", |_: Event| {
+        con(|a| a.salta = true);
+    });
+}

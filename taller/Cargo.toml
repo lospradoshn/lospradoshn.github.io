@@ -1,0 +1,11 @@
+[package]
+name = "taller"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Arma el sitio en dist y lo sirve en localhost para revisarlo."
+
+[dependencies]
+mundo = { path = "../mundo" }
+wasm-bindgen-cli-support = "0.2.132"

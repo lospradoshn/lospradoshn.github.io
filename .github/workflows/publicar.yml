@@ -1,0 +1,27 @@
+# Publica en GitHub Pages. Solo corre a mano, cuando la administración lo autoriza (ver README, «Publicar»).
+name: Publicar
+on: workflow_dispatch
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.sale.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - run: cargo test --workspace
+      - run: cargo run -p taller -- construir
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+      - id: sale
+        uses: actions/deploy-pages@v5

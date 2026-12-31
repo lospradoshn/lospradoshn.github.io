@@ -1,0 +1,29 @@
+# Sitio de Residencial Los Prados.
+#   mundo   geometría, trazado, árboles, casas, cielo y Praditos (Rust puro, sin navegador, con pruebas)
+#   web     lo que corre en el navegador: WebGL2, página, controles y sonido (WebAssembly)
+#   taller  arma la carpeta dist\ y la sirve en localhost
+[workspace]
+resolver = "3"
+members = ["mundo", "web", "taller"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Asociación Comunitaria Residencial Los Prados"]
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Para trabajar: compila en segundos y se ve igual.
+[profile.rapido]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
+strip = false

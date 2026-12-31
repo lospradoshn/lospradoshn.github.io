@@ -1,0 +1,619 @@
+//! La aplicación: une la página con la maqueta en cada cuadro.
+
+use crate::clima::Dato;
+use crate::dom::*;
+use crate::escena::*;
+use crate::gl::{Copia16, copia};
+use crate::postal;
+use crate::sonido::Sonido;
+use mundo::cielo::{self, Clima};
+use mundo::mates::*;
+use mundo::praditos::{ALTO, Gesto};
+use mundo::tomas::{self, TOMAS};
+use mundo::vida::{self, Cardumen, Mandos, Paseo, SEMILLAS, Terreno, Trafico, piso};
+use std::cell::RefCell;
+use wasm_bindgen::prelude::*;
+use web_sys::{HtmlCanvasElement, HtmlElement};
+
+thread_local! {
+    pub static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Usa la aplicación si ya está lista. Si está ocupada (un evento dentro de otro), no hace nada.
+pub fn con<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+/// Partes de la página que se actualizan seguido.
+struct Partes {
+    cuerpo: HtmlElement,
+    titular: HtmlElement,
+    globo: HtmlElement,
+    ahora: HtmlElement,
+    hora_dice: HtmlElement,
+    casas_dice: HtmlElement,
+    cuenta: HtmlElement,
+    distancia: HtmlElement,
+    flecha: HtmlElement,
+    losas: Vec<HtmlElement>,
+}
+
+/// Vigila la fluidez y baja la resolución antes de que se note lento.
+struct Ritmo {
+    escala: f32,
+    /// Hasta dónde volver a subir. Baja cuando algo va lento y se recupera con el tiempo.
+    techo: f32,
+    tiempos: Vec<f64>,
+    buenos: u32,
+    saltar: u32,
+    fijo: bool,
+}
+
+pub struct App {
+    pub e: Escena,
+    lienzo: HtmlCanvasElement,
+    partes: Partes,
+    antes: f64,
+    pub t: f32,
+    /// Posición de scroll en que cada sección queda centrada.
+    anclas: Vec<f32>,
+    p: f32,
+    raton: V2,
+    pub raton_meta: V2,
+    /// Hora elegida; None = la de este momento.
+    pub hora: Option<f32>,
+    ms: f64,
+    pub modo_clima: u8,
+    pub dato: Option<Dato>,
+    clima: Clima,
+    avance: f32,
+    pub avance_meta: f32,
+    trafico: Trafico,
+    pub cardumen: Option<Cardumen>,
+    pub paseo: Option<Paseo>,
+    terreno: Option<Terreno>,
+    /// Teclas: 1 adelante, 2 atrás, 4 izquierda, 8 derecha.
+    pub teclas: u8,
+    pub palanca: V2,
+    pub salta: bool,
+    pub sonido: Option<Sonido>,
+    ritmo: Ritmo,
+    sereno: bool,
+    /// Cámara anterior y cuánto falta para soltarla, al entrar y salir del paseo.
+    enlace: Option<(Camara, f32)>,
+    cam: Camara,
+    toma_dicha: usize,
+    segundo: f64,
+    aviso: u32,
+    /// Para pruebas y capturas: cámara fija o toma fija.
+    pub fija: Option<Camara>,
+    pub p_fijo: Option<f32>,
+}
+
+/// 13.5 → "1:30 p. m."
+pub fn dice_hora(h: f32) -> String {
+    let m = (h * 60.0).round() as i32 % 1440;
+    let (h, m) = (m / 60, m % 60);
+    let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+    format!("{h12}:{m:02}\u{a0}{}\u{a0}m.", if h < 12 { "a." } else { "p." })
+}
+
+impl App {
+    pub fn new(e: Escena, lienzo: HtmlCanvasElement) -> App {
+        let partes = Partes {
+            cuerpo: cuerpo(),
+            titular: doc().query_selector("#titular .visual").unwrap_throw().unwrap_throw().unchecked_into(),
+            globo: id("globo"),
+            ahora: id("ahora"),
+            hora_dice: id("hora-dice"),
+            casas_dice: id("casas-dice"),
+            cuenta: id("cuenta"),
+            distancia: id("distancia"),
+            flecha: id("flecha"),
+            losas: {
+                let l = doc().query_selector_all("section.tramo > .losa").unwrap_throw();
+                (0..l.length()).filter_map(|i| l.item(i)).map(|n| n.unchecked_into()).collect()
+            },
+        };
+        let v = tomas::camino(0.0);
+        let mut a = App {
+            e,
+            lienzo,
+            partes,
+            antes: reloj(),
+            t: 0.0,
+            anclas: Vec::new(),
+            p: 0.0,
+            raton: V2::default(),
+            raton_meta: V2::default(),
+            hora: None,
+            ms: js_sys::Date::now(),
+            modo_clima: 0,
+            dato: None,
+            clima: Clima::default(),
+            avance: 0.52,
+            avance_meta: 0.52,
+            trafico: Trafico::default(),
+            cardumen: None,
+            paseo: None,
+            terreno: None,
+            teclas: 0,
+            palanca: V2::default(),
+            salta: false,
+            sonido: None,
+            ritmo: Ritmo { escala: 1.0, techo: 1.0, tiempos: Vec::new(), buenos: 0, saltar: 90, fijo: false },
+            sereno: cumple("(prefers-reduced-motion: reduce)"),
+            enlace: None,
+            cam: Camara { ojo: v.ojo, mira: v.mira, fov: v.fov.to_radians(), corre: V2::default(), foco: [0.5, 0.2, 0.0] },
+            toma_dicha: usize::MAX,
+            segundo: 0.0,
+            aviso: 0,
+            fija: None,
+            p_fijo: None,
+        };
+        a.mide();
+        a.p = a.p_meta();
+        a
+    }
+
+    /// Dónde cae cada sección en el scroll.
+    pub fn mide(&mut self) {
+        let l = doc().query_selector_all("section.tramo").unwrap_throw();
+        let alto = ventana().inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(800.0) as f32;
+        let y = ventana().scroll_y().unwrap_or(0.0) as f32;
+        let fondo = cuerpo().scroll_height() as f32 - alto;
+        self.anclas = (0..l.length())
+            .map(|i| {
+                let r = l.item(i).unwrap_throw().unchecked_into::<HtmlElement>().get_bounding_client_rect();
+                if i == 0 { 0.0 } else { (r.top() as f32 + y + r.height() as f32 * 0.5 - alto * 0.5).clamp(0.0, fondo.max(1.0)) }
+            })
+            .collect();
+    }
+
+    fn p_meta(&self) -> f32 {
+        if let Some(p) = self.p_fijo {
+            return p;
+        }
+        let y = ventana().scroll_y().unwrap_or(0.0) as f32;
+        let a = &self.anclas;
+        if a.len() < 2 {
+            return 0.0;
+        }
+        let i = a.partition_point(|v| *v <= y).clamp(1, a.len() - 1) - 1;
+        i as f32 + sat((y - a[i]) / (a[i + 1] - a[i]).max(1.0))
+    }
+
+    pub fn avisa(&mut self, s: &str) {
+        let e = id("aviso");
+        texto(&e, s);
+        clase(&e, "sale", true);
+        self.aviso += 1;
+        let n = self.aviso;
+        luego(1400 + s.len() as i32 * 52, move || {
+            con(|a| {
+                if a.aviso == n {
+                    clase(&id("aviso"), "sale", false);
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------ paseo
+
+    pub fn empieza_paseo(&mut self) {
+        if self.paseo.is_some() {
+            return;
+        }
+        self.enlace = Some((self.cam, 1.0));
+        self.paseo = Some(Paseo::new());
+        self.terreno.get_or_insert_with(Terreno::default);
+        self.teclas = 0;
+        clase(&self.partes.cuerpo, "paseando", true);
+        id("hud").set_hidden(false);
+        let tactil = cumple("(pointer: coarse)");
+        texto(
+            &id("ayuda"),
+            if tactil {
+                "Mueva la palanca para correr y arrastre la pantalla para mirar."
+            } else {
+                "Flechas o WASD para correr, espacio para saltar. Arrastre para mirar."
+            },
+        );
+        clase(&self.partes.globo, "habla", false);
+        self.dice_cuenta();
+        let _ = id("salir").focus();
+        self.avisa("Hay siete semillas doradas en los parques. Encuéntrelas todas y verá algo muy de Yoro.");
+    }
+
+    pub fn termina_paseo(&mut self) {
+        if self.paseo.take().is_none() {
+            return;
+        }
+        self.enlace = Some((self.cam, 1.0));
+        self.palanca = V2::default();
+        clase(&self.partes.cuerpo, "paseando", false);
+        id("hud").set_hidden(true);
+        self.toma_dicha = usize::MAX;
+        let _ = id("pasea").focus();
+    }
+
+    fn dice_cuenta(&self) {
+        if let Some(p) = &self.paseo {
+            texto(&self.partes.cuenta, &format!("Semillas: {} de {}", p.cuantas(), SEMILLAS.len()));
+        }
+    }
+
+    pub fn llueven_peces(&mut self) {
+        self.cardumen = Some(Cardumen::new(260));
+        self.avisa("Lluvia de peces. En el departamento de Yoro se cuenta que pasa cada año, con los primeros aguaceros.");
+    }
+
+    // ------------------------------------------------------------ cuadro
+
+    /// Tamaño del lienzo según la pantalla, la calidad y la fluidez.
+    fn tamano(&mut self) {
+        let (w, h) = (self.lienzo.client_width() as f32, self.lienzo.client_height() as f32);
+        if w < 1.0 || h < 1.0 {
+            return;
+        }
+        let dpr = (ventana().device_pixel_ratio() as f32).min(2.0);
+        let tope = (self.e.calidad.puntos * 1.0e6 / (w * h)).sqrt();
+        let k = dpr.min(tope) * self.ritmo.escala;
+        let (nw, nh) = ((w * k) as i32, (h * k) as i32);
+        // En celulares la barra del navegador cambia la altura a cada rato: se ignoran cambios chicos.
+        if (nw - self.e.ancho).abs() > 2 || (nh - self.e.alto).abs() > (nh / 40).max(2) {
+            self.lienzo.set_width(nw as u32);
+            self.lienzo.set_height(nh as u32);
+            self.e.tamano(nw, nh);
+        }
+    }
+
+    /// Fija la resolución (para medir).
+    pub fn escala_fija(&mut self, k: f32) {
+        self.ritmo.escala = k;
+        self.ritmo.fijo = true;
+    }
+
+    fn mide_ritmo(&mut self, dt: f64) {
+        let r = &mut self.ritmo;
+        if r.fijo {
+            return;
+        }
+        if r.saltar > 0 {
+            r.saltar -= 1;
+            return;
+        }
+        r.tiempos.push(dt);
+        if r.tiempos.len() < 45 {
+            return;
+        }
+        // La mediana ignora tropiezos sueltos del navegador; solo cuenta lo que se siente seguido.
+        r.tiempos.sort_by(f64::total_cmp);
+        let medio = r.tiempos[r.tiempos.len() / 2];
+        r.tiempos.clear();
+        r.techo = (r.techo + 0.006).min(1.0);
+        if medio > 21.0 {
+            r.buenos = 0;
+            if r.escala > 0.56 {
+                r.techo = r.escala * 0.97;
+                r.escala = (r.escala * if medio > 34.0 { 0.76 } else { 0.88 }).max(0.55);
+                r.saltar = 12;
+            } else if medio > 30.0 && self.e.calidad.pasto > 0 {
+                self.e.calidad.pasto = 0;
+                r.saltar = 12;
+            }
+        } else if medio < 18.0 && r.escala < r.techo - 0.02 {
+            r.buenos += 1;
+            if r.buenos > 3 {
+                r.buenos = 0;
+                r.escala = (r.escala * 1.12).min(r.techo);
+                r.saltar = 12;
+            }
+        }
+    }
+
+    fn clima_meta(&self) -> Clima {
+        match self.modo_clima {
+            1 => Clima { nubes: 0.20, viento: 2.2, rumbo: 25.0, ..Default::default() },
+            2 => Clima { nubes: 0.80, viento: 3.2, rumbo: 25.0, ..Default::default() },
+            3 => Clima { nubes: 1.0, lluvia: 0.85, viento: 4.5, rumbo: 20.0, mojado: 1.0, ..Default::default() },
+            _ => self.dato.as_ref().map(|d| d.clima).unwrap_or_default(),
+        }
+    }
+
+    /// Fija de una vez la hora y el clima, sin transición (para capturas).
+    pub fn asienta(&mut self) {
+        self.clima = self.clima_meta();
+        self.ms = self.ms_meta();
+        self.avance = self.avance_meta;
+        self.p = self.p_meta();
+    }
+
+    fn ms_meta(&self) -> f64 {
+        let hoy = js_sys::Date::now();
+        self.hora.map_or(hoy, |h| cielo::a_la_hora(hoy, h))
+    }
+
+    /// Cámara del recorrido según el scroll y la forma de la pantalla.
+    fn camara(&mut self, dt: f32) -> Camara {
+        let meta = self.p_meta();
+        if self.sereno {
+            self.p = meta.round();
+        } else {
+            self.p += (meta - self.p) * (1.0 - (-dt * 6.5).exp());
+        }
+        let v = tomas::camino(self.p);
+        let (w, h) = (self.e.ancho.max(1) as f32, self.e.alto.max(1) as f32);
+        let asp = w / h;
+        // En vertical se abre el lente para que quepa el ancho de la escena.
+        let abre = (1.34 / asp).clamp(1.0, 1.72);
+        let fov = 2.0 * ((v.fov.to_radians() * 0.5).tan() * abre).atan();
+        let ancho = suave(0.85, 1.35, asp);
+        let texto_x = -v.lado * 0.30 * ancho;
+        // En la portada el árbol queda a la derecha del texto; en vertical, la escena sube para dejar la losa abajo.
+        let inicio = 1.0 - suave(0.0, 0.5, self.p);
+        let corre = v2(texto_x + 0.13 * inicio * ancho, mezcla(0.26, 0.0, ancho) - 0.15 * inicio * ancho);
+        self.raton = self.raton.lerp(self.raton_meta, 1.0 - (-dt * 3.0).exp());
+        let dir = (v.mira - v.ojo).norm();
+        let der = dir.cross(V3::ARRIBA).norm();
+        let k = (v.mira - v.ojo).len() * 0.012;
+        let vaiven = if self.sereno { 0.0 } else { 1.0 };
+        let ojo =
+            v.ojo + der * ((self.raton.x + 0.35 * (self.t * 0.21).sin()) * k * vaiven) + V3::ARRIBA * ((self.raton.y * 0.6 + 0.25 * (self.t * 0.17).cos()) * k * vaiven);
+        let ojo = v3(ojo.x, ojo.y.max(piso(ojo.xz()) + 0.7), ojo.z);
+        Camara { ojo, mira: v.mira, fov, corre, foco: [0.5 + corre.y * 0.5, 0.15, v.maqueta] }
+    }
+
+    fn actor(&mut self, cam: &Camara) -> Actor {
+        if let Some(p) = &self.paseo {
+            return Actor { p: p.p, giro: p.giro, gesto: p.gesto(), paso: p.paso, fuerza: sat(p.rapidez / vida::CORRE + 0.15), tam: 1.0 };
+        }
+        let i = (self.p.round() as usize).min(TOMAS.len() - 1);
+        let a = &TOMAS[i].amigo;
+        let mut p = TOMAS[i].lugar(self.e.ancho < self.e.alto);
+        let hacia = cam.ojo - p;
+        let mut gesto = a.gesto;
+        // De noche, en las gradas y al final del recorrido, se duerme.
+        let noche = self.e_noche();
+        if noche > 0.85 && matches!(gesto, Gesto::Sentado) {
+            gesto = Gesto::Duerme;
+        }
+        // Saluda un rato y luego descansa.
+        if gesto == Gesto::Saluda && (self.t % 11.0) > 6.0 {
+            gesto = Gesto::Quieto;
+        }
+        if gesto != Gesto::Vuela {
+            p.y = piso(p.xz());
+        }
+        if gesto == Gesto::Vuela {
+            p.y += 0.35 * (self.t * 0.8).sin();
+            p.x += 0.4 * (self.t * 0.5).sin();
+        }
+        Actor { p, giro: a.giro.unwrap_or(hacia.x.atan2(hacia.z) + if gesto == Gesto::Vuela { 0.5 } else { 0.0 }), gesto, paso: 0.0, fuerza: 1.0, tam: 1.0 }
+    }
+
+    fn e_noche(&self) -> f32 {
+        1.0 - suave(-6.5, 1.5, cielo::sol(self.ms).alto)
+    }
+
+    pub fn cuadro(&mut self, ahora: f64) {
+        let real = ahora - self.antes;
+        self.antes = ahora;
+        let dt = (real * 0.001).clamp(0.0, 0.1) as f32;
+        self.t += dt;
+        if self.fija.is_none() && self.p_fijo.is_none() {
+            self.mide_ritmo(real);
+        }
+        self.tamano();
+
+        // Hora y clima se acercan suave a lo elegido.
+        let meta = self.ms_meta();
+        let d = meta - self.ms;
+        self.ms = if d.abs() < 90_000.0 { meta } else { self.ms + d * (1.0 - (-dt as f64 * 4.5).exp()) };
+        let cm = self.clima_meta();
+        let k = 1.0 - (-dt * 1.3).exp();
+        let mojado = self.clima.mojado + (cm.mojado - self.clima.mojado) * (1.0 - (-dt * if cm.mojado > self.clima.mojado { 0.9 } else { 0.35 }).exp());
+        self.clima = Clima { mojado, ..self.clima.mezcla(&cm, k) };
+        self.avance += (self.avance_meta - self.avance) * (1.0 - (-dt * 2.6).exp());
+
+        // Paseo
+        if self.paseo.is_some() {
+            let (t, m) = (self.teclas, self.palanca);
+            let b = |n: u8| if t & n > 0 { 1.0f32 } else { 0.0 };
+            let mut empuje = v2(b(8) - b(4), b(1) - b(2)) + m;
+            if empuje.len() > 1.0 {
+                empuje = empuje.norm();
+            }
+            let salta = std::mem::take(&mut self.salta);
+            let avance = self.avance;
+            let hallo = match (&mut self.paseo, &self.terreno) {
+                (Some(p), Some(t)) => p.cuadro(&Mandos { empuje, salta }, dt, t, avance),
+                _ => None,
+            };
+            if let Some(i) = hallo {
+                if let Some(s) = &self.sonido {
+                    s.premio();
+                }
+                self.dice_cuenta();
+                if self.paseo.as_ref().is_some_and(|p| p.cuantas() == SEMILLAS.len()) {
+                    self.llueven_peces();
+                } else {
+                    self.avisa(SEMILLAS[i].1);
+                }
+            }
+        }
+
+        let mut cam = match (&self.fija, &self.paseo) {
+            (Some(c), _) => *c,
+            (None, Some(p)) => {
+                Camara { ojo: p.ojo, mira: p.mira, fov: if self.e.ancho < self.e.alto { 1.18 } else { 0.96 }, corre: V2::default(), foco: [0.5, 0.2, 0.0] }
+            }
+            _ => self.camara(dt),
+        };
+        if let Some((a, r)) = &mut self.enlace {
+            *r -= dt / 1.1;
+            let k = sat(*r);
+            let k = k * k * (3.0 - 2.0 * k);
+            cam =
+                Camara { ojo: cam.ojo.lerp(a.ojo, k), mira: cam.mira.lerp(a.mira, k), fov: mezcla(cam.fov, a.fov, k), corre: cam.corre.lerp(a.corre, k), foco: cam.foco };
+            if *r <= 0.0 {
+                self.enlace = None;
+            }
+        }
+        self.cam = cam;
+
+        // Vida
+        let luz = cielo::ambiente(self.ms, &self.clima);
+        for v in &mut self.e.en_marcha {
+            v.clear();
+        }
+        for (tipo, c) in self.trafico.cuadro(dt) {
+            self.e.en_marcha[tipo].push(copia(&M4::coloca(c.p, c.giro, c.tam), c.tinte, 0.0));
+        }
+        self.e.pluma = self.trafico.pluma;
+        self.e.bandada = if self.clima.lluvia > 0.4 {
+            Vec::new()
+        } else {
+            vida::aves(self.t, luz.noche).iter().map(|c| copia(&M4::coloca(c.p, c.giro, c.tam), c.tinte, 0.0)).collect()
+        };
+        self.e.actor = Some(self.actor(&cam));
+        self.e.semillas = self
+            .paseo
+            .as_ref()
+            .map(|p| {
+                let t = self.t;
+                SEMILLAS
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !p.halladas[*i])
+                    .map(|(i, s)| copia(&M4::coloca(s.0.y(piso(s.0) + 0.62 + 0.09 * (t * 2.2 + i as f32).sin()), t * 1.6 + i as f32, 1.9), [1.0; 3], 0.0))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(c) = &mut self.cardumen {
+            let centro = self.paseo.as_ref().map(|p| p.p.xz()).unwrap_or_else(|| cam.ojo.lerp(cam.mira, 0.45).xz());
+            self.e.cardumen = c.cuadro(dt, centro).iter().map(|m| copia(m, [1.0; 3], 0.0)).collect::<Vec<Copia16>>();
+            if c.termino() {
+                self.cardumen = None;
+                self.e.cardumen.clear();
+            }
+        }
+        if let Some(s) = &mut self.sonido {
+            s.cuadro(dt, luz.noche, &self.clima, self.t);
+        }
+
+        let titulo = self.titulo();
+        self.e.cuadro(&Momento { cam: &cam, luz: &luz, clima: &self.clima, t: self.t, dt, avance: self.avance, titulo });
+        self.pagina(ahora, &cam);
+    }
+
+    /// El rótulo del paisaje ocupa el lugar que la página le reserva.
+    fn titulo(&self) -> Option<([f32; 4], f32)> {
+        if self.paseo.is_some() || self.fija.is_some() || self.p > 0.9 {
+            return None;
+        }
+        let r = self.partes.titular.get_bounding_client_rect();
+        let (w, h) = (self.lienzo.client_width() as f64, self.lienzo.client_height() as f64);
+        let x = |v: f64| (v / w * 2.0 - 1.0) as f32;
+        let y = |v: f64| (1.0 - v / h * 2.0) as f32;
+        Some(([x(r.left()), y(r.bottom()), x(r.right()), y(r.top())], 1.0 - suave(0.25, 0.7, self.p)))
+    }
+
+    // ------------------------------------------------------------ página
+
+    fn pagina(&mut self, ahora: f64, cam: &Camara) {
+        let y = ventana().scroll_y().unwrap_or(0.0);
+        let alto = self.lienzo.client_height() as f64;
+        clase(&self.partes.cuerpo, "bajo", y > alto * 0.45);
+        self.globo(cam);
+        if let Some(p) = &self.paseo {
+            if let Some((_, s)) = p.siguiente() {
+                let d = s - p.p.xz();
+                let ade = v2(p.yaw.sin(), p.yaw.cos());
+                let giro = d.dot(v2(-ade.y, ade.x)).atan2(d.dot(ade));
+                estilo(&self.partes.flecha, "transform", &format!("rotate({giro:.2}rad)"));
+                texto(&self.partes.distancia, &format!("La más cercana está a {} m", d.len().round()));
+            } else {
+                estilo(&self.partes.flecha, "transform", "scale(0)");
+                texto(&self.partes.distancia, "¡Las encontró todas!");
+            }
+        }
+        if ahora - self.segundo < 250.0 {
+            return;
+        }
+        self.segundo = ahora;
+        let h = cielo::hora_local(self.ms);
+        texto(&self.partes.hora_dice, &dice_hora(h));
+        texto(&self.partes.casas_dice, &format!("{}\u{a0}%", (self.avance_meta * 100.0).round()));
+        let dice = if self.hora.is_none() && self.modo_clima == 0 {
+            match &self.dato {
+                Some(d) => format!("Ahora en El Progreso: {}, {}\u{a0}°C y {}. Así se ve la maqueta.", dice_hora(h), d.grados.round(), d.dice),
+                None => format!("Ahora en El Progreso: {}. La maqueta lleva la misma luz.", dice_hora(h)),
+            }
+        } else {
+            let c = ["", ", con cielo claro", ", con nubes", ", con lluvia"][self.modo_clima as usize & 3];
+            format!("La maqueta muestra las {}{c}.", dice_hora(h)).replace("las 1:", "la 1:")
+        };
+        texto(&self.partes.ahora, &dice);
+    }
+
+    /// Coloca lo que dice Praditos junto a su cabeza, cuando la cámara descansa.
+    fn globo(&mut self, cam: &Camara) {
+        let g = &self.partes.globo;
+        let i = self.p.round() as usize;
+        let quieta = (self.p - i as f32).abs() < 0.17 && self.paseo.is_none() && self.enlace.is_none() && self.fija.is_none();
+        let Some(a) = self.e.actor.filter(|_| quieta) else {
+            clase(g, "habla", false);
+            return;
+        };
+        if self.toma_dicha != i {
+            self.toma_dicha = i;
+            texto(g, if a.gesto == Gesto::Duerme { "Zzz…" } else { TOMAS[i].dice });
+        }
+        let cab = a.p + v3(0.0, if matches!(a.gesto, Gesto::Sentado | Gesto::Duerme) { ALTO - 0.05 } else { ALTO + 0.05 }, 0.0);
+        let cab = if a.gesto == Gesto::Vuela { a.p + v3(0.0, 0.55, 0.0) } else { cab };
+        let (q, w) = self.e.vp.proyecta(cab);
+        let (pw, ph) = (self.lienzo.client_width() as f32, self.lienzo.client_height() as f32);
+        let (x, y) = ((q.x * 0.5 + 0.5) * pw, (0.5 - q.y * 0.5) * ph);
+        let (gw, gh) = (g.offset_width() as f32, g.offset_height() as f32);
+        // Un poco a la derecha de la cabeza, sin salirse de la pantalla.
+        let lado = (ph / (cab - cam.ojo).len().max(0.5) * 0.20).clamp(8.0, 70.0);
+        let gx = (x + lado).min(pw - gw - 14.0).max(14.0);
+        let gy = y - gh - 4.0;
+        // Tampoco debe tapar el texto de la sección.
+        let libre = self.partes.losas.get(i).is_none_or(|l| {
+            let r = l.get_bounding_client_rect();
+            let (a, b, c, d) = (r.left() as f32 - 8.0, r.top() as f32 - 6.0, r.right() as f32 + 8.0, r.bottom() as f32);
+            gx + gw < a || gx > c || gy + gh < b || gy > d
+        });
+        let cabe = libre && w > 0.0 && x > 8.0 && x < pw - 8.0 && gy > 62.0 && y < ph - 40.0;
+        clase(g, "habla", cabe);
+        if cabe {
+            estilo(g, "transform", &format!("translate({gx:.1}px,{gy:.1}px)"));
+        }
+    }
+
+    /// Dibuja la vista actual en grande, sin textos, y la enmarca.
+    pub fn postal(&mut self) -> Result<(), JsValue> {
+        let (w, h) = (self.e.ancho, self.e.alto);
+        let (fw, fh) = if w >= h { (1600, 1000) } else { (1080, 1350) };
+        self.lienzo.set_width(fw as u32);
+        self.lienzo.set_height(fh as u32);
+        self.e.tamano(fw, fh);
+        let luz = cielo::ambiente(self.ms, &self.clima);
+        let cam = Camara { corre: V2::default(), ..self.cam };
+        self.e.cuadro(&Momento { cam: &cam, luz: &luz, clima: &self.clima, t: self.t, dt: 0.0, avance: self.avance, titulo: None });
+        let op = js_sys::Object::new();
+        for (k, v) in [("day", "numeric"), ("month", "long"), ("year", "numeric"), ("timeZone", "America/Tegucigalpa")] {
+            js_sys::Reflect::set(&op, &k.into(), &v.into())?;
+        }
+        let fecha: String = js_sys::Date::new(&self.ms.into()).to_locale_date_string("es-HN", &op).into();
+        let r = postal::enmarca(&self.lienzo, &format!("{fecha}, {}", dice_hora(cielo::hora_local(self.ms))));
+        // El siguiente cuadro vuelve al tamaño normal.
+        self.lienzo.set_width(w as u32);
+        self.lienzo.set_height(h as u32);
+        self.e.tamano(w, h);
+        self.ritmo.saltar = 20;
+        r
+    }
+}

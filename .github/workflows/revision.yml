@@ -1,0 +1,22 @@
+# Prueba y construye cada cambio. El resultado queda para descargar como "sitio". No publica nada.
+name: Revisión
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  construir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - name: Pruebas (incluye el guardia de privacidad)
+        run: cargo test --workspace
+      - name: Construir
+        run: cargo run -p taller -- construir
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sitio
+          path: dist
+          retention-days: 30
