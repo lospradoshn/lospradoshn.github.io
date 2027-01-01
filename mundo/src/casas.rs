@@ -4,6 +4,7 @@
 use crate::malla::*;
 use crate::mates::*;
 use crate::trazado::*;
+use std::sync::LazyLock;
 
 /// Algo que se dibuja repetido: lugar, giro, tamaño, tinte y momento en que aparece.
 #[derive(Clone, Copy, Debug)]
@@ -154,6 +155,20 @@ impl Obra<'_> {
     }
 }
 
+/// Ancho de la entrada de vehículos.
+const ENTRADA: f32 = 3.5;
+
+/// ¿Hay un poste o una señal donde caería la entrada de vehículos? `s` dice de qué lado de la casa va.
+fn estorba(p: &Parcela, ancho: f32, s: f32) -> bool {
+    static FIJOS: LazyLock<Vec<V2>> = LazyLock::new(|| postes().iter().map(|p| p.p).chain(altos().iter().map(|a| a.0)).collect());
+    let x = V3::ARRIBA.cross(p.frente.y(0.0)).xz();
+    let c = p.centro + x * (s * (ancho - ENTRADA) * 0.5);
+    FIJOS.iter().any(|q| {
+        let d = *q - c;
+        d.dot(x).abs() < ENTRADA * 0.5 + 0.35 && (0.0..p.fondo * 0.5 + ACERA + 0.5).contains(&d.dot(p.frente))
+    })
+}
+
 /// Construye la casa de una parcela y anota jardín y vehículo.
 pub fn casa(m: &mut Malla, p: &Parcela, b: &mut Barrio) {
     let z = p.frente.y(0.0);
@@ -178,8 +193,10 @@ pub fn casa(m: &mut Malla, p: &Parcela, b: &mut Barrio) {
     let (este, oeste) = (v3(1.0, 0.0, 0.0), v3(-1.0, 0.0, 0.0));
     let ancho = o.az.en(9.8, 10.9);
     let (x0, x1) = (-ancho * 0.5, ancho * 0.5);
+    // Si ahí hay un poste, la entrada va del otro lado.
+    let s = if estorba(p, ancho, s) { -s } else { s };
     // Franja del garaje: `g0..g1` del lado `s`.
-    let gw = 3.5;
+    let gw = ENTRADA;
     let (g0, g1) = if s > 0.0 { (x1 - gw, x1) } else { (x0, x0 + gw) };
     // El resto de la fachada.
     let (f0, f1) = if s > 0.0 { (x0, x1 - gw) } else { (x0 + gw, x1) };
@@ -504,6 +521,29 @@ mod pruebas {
             assert!(m.i.iter().all(|i| (*i as usize) < m.v.len()));
             assert!(m.v.iter().all(|v| v.p.iter().all(|c| c.is_finite()) && v.p[1] > -0.5 && v.p[1] < 12.0));
         }
+    }
+
+    /// Ningún poste ni señal queda en medio de una entrada de vehículos.
+    #[test]
+    fn las_entradas_quedan_libres_de_postes() {
+        let fijos: Vec<V2> = postes().iter().map(|p| p.p).chain(altos().iter().map(|a| a.0)).collect();
+        let mut tapadas = Vec::new();
+        for z in &barrio().zonas {
+            for t in z.i.chunks(3) {
+                let p = [0, 1, 2].map(|k| z.v[t[k] as usize].p);
+                // Las losas de la entrada van a ras del suelo y cruzan la franja verde.
+                if p.iter().any(|p| p[1] > 0.06 || p[1] < 0.02) {
+                    continue;
+                }
+                let q = p.map(|p| v2(p[0], p[2]));
+                for f in &fijos {
+                    if (q[0] - *f).len() < 30.0 && dentro(*f, &q) {
+                        tapadas.push(*f);
+                    }
+                }
+            }
+        }
+        assert!(tapadas.is_empty(), "postes en una entrada: {tapadas:?}");
     }
 
     #[test]

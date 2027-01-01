@@ -1,5 +1,6 @@
 //! La escena: arma la maqueta por pasos y la dibuja en cada cuadro.
 
+use crate::aviso;
 use crate::gl::*;
 use mundo::arboles::{self, Arbol};
 use mundo::casas::{self, Copia};
@@ -114,6 +115,9 @@ struct Pasada {
     /// Detalle parejo para todas, sin importar la distancia (sombra lejana).
     fijo: Option<f32>,
 }
+
+/// Filas del bloque del plano, las mismas que dice `plano.glsl`.
+const PLANO: usize = 480;
 
 /// Un paso del armado: lo que se le dice a la persona y lo que se hace.
 pub type Paso = (&'static str, fn(&mut Escena));
@@ -290,6 +294,7 @@ impl Escena {
         };
         let c = glsl!("comun.glsl");
         let l = glsl!("luz.glsl");
+        let pl = glsl!("plano.glsl");
         let vo = [c, glsl!("objeto.vert")];
         let vh = [c, glsl!("hoja.vert")];
         let vl = [c, "#define VERTICE\n#define LUZ\n", l, glsl!("hoja.vert")];
@@ -297,10 +302,10 @@ impl Escena {
         let p = Programas {
             objeto: Programa::new(&gl, "objeto", &vo, &[c, l, glsl!("objeto.frag")]),
             objeto_s: Programa::new(&gl, "objeto_s", &vo, &[c, glsl!("sombra.frag")]),
-            suelo: Programa::new(&gl, "suelo", &[c, glsl!("suelo.vert")], &[c, l, glsl!("cesped.glsl"), glsl!("suelo.frag")]),
+            suelo: Programa::new(&gl, "suelo", &[c, glsl!("suelo.vert")], &[c, l, pl, glsl!("cesped.glsl"), glsl!("suelo.frag")]),
             hoja: Programa::new(&gl, "hoja", &vl, &[c, glsl!("hoja.frag")]),
             hoja_s: Programa::new(&gl, "hoja_s", &vh, &[c, glsl!("sombra_hoja.frag")]),
-            pasto: Programa::new(&gl, "pasto", &[c, "#define VERTICE\n", l, glsl!("cesped.glsl"), glsl!("pasto.vert")], &[c, glsl!("pasto.frag")]),
+            pasto: Programa::new(&gl, "pasto", &[c, "#define VERTICE\n", l, pl, glsl!("cesped.glsl"), glsl!("pasto.vert")], &[c, glsl!("pasto.frag")]),
             cielo: Programa::new(&gl, "cielo", &[c, glsl!("cielo.vert")], &[c, glsl!("cielo.frag")]),
             monte: Programa::new(&gl, "monte", &[c, glsl!("monte.vert")], &[c, l, glsl!("monte.frag")]),
             titulo: Programa::new(&gl, "titulo", &[c, glsl!("titulo.vert")], &[c, glsl!("titulo.frag")]),
@@ -308,7 +313,7 @@ impl Escena {
             tela: Programa::new(&gl, "tela", &vo, &[c, glsl!("tela.frag")]),
             gota: Programa::new(&gl, "gota", &[c, glsl!("gota.vert")], &[c, glsl!("gota.frag")]),
             luciernaga: Programa::new(&gl, "luciernaga", &[c, glsl!("luciernaga.vert")], &[c, glsl!("luciernaga.frag")]),
-            mapa: Programa::new(&gl, "mapa", &vq, &[c, glsl!("mapa.frag")]),
+            mapa: Programa::new(&gl, "mapa", &vq, &[c, pl, glsl!("mapa.frag")]),
             alturas: Programa::new(&gl, "alturas", &vo, &[c, glsl!("alturas.frag")]),
             alturas_h: Programa::new(&gl, "alturas_h", &vh, &[c, glsl!("alturas_hoja.frag")]),
             baja: Programa::new(&gl, "baja", &vq, &[c, glsl!("baja.frag")]),
@@ -318,6 +323,8 @@ impl Escena {
         };
         let sombra = Escena::crea_sombra(&gl, calidad.sombra);
         let bloque = Bloque::new(&gl, 132, 0);
+        // El plano no cambia: se sube una vez y lo leen el mapa, el suelo y el césped.
+        Bloque::new(&gl, PLANO * 4, 1).pon(&gl, &Escena::plano());
         let vacio = gl.create_vertex_array().unwrap_throw();
         gl.enable(Gl::DEPTH_TEST);
         gl.depth_func(Gl::LEQUAL);
@@ -409,15 +416,18 @@ impl Escena {
         self.texturas.push(textura_8(gl, 5, w, h, Gl::R8, Gl::RED, &rotulo::textura(w as usize, h as usize), Gl::CLAMP_TO_EDGE, self.anis));
         let (w, h) = (letreros::ANCHO as i32, letreros::ALTO as i32);
         self.texturas.push(textura_8(gl, 11, w, h, Gl::R8, Gl::RED, &letreros::textura(), Gl::CLAMP_TO_EDGE, self.anis));
+        self.texturas.push(aviso::textura(gl, 12, self.anis));
     }
 
     fn paso_suelo(&mut self) {
         let mut m = Malla::new();
         let k = pinta(0, 1.0, Mat::Tierra);
-        let c = trazado::PLAZOLETA;
-        // Parche fino donde está la loma del árbol grande; alrededor, cuadros grandes.
+        let c = trazado::PLAZA;
+        // Parche fino donde está la colina del árbol grande; alrededor, cuadros grandes.
         let (px, pz, lado) = (((c.x / 8.0).round() - 6.0) * 8.0, ((c.y / 8.0).round() - 6.0) * 8.0, 96.0f32);
-        let mut rejilla = |x0: f32, z0: f32, x1: f32, z1: f32, nx: usize, nz: usize| {
+        // Los parches finos van primero y apenas encima: así lo que tapan no se calcula dos veces.
+        const ENCIMA: f32 = 0.004;
+        let mut rejilla = |x0: f32, z0: f32, x1: f32, z1: f32, nx: usize, nz: usize, sube: f32, hueco: Option<[f32; 4]>| {
             let b = m.v.len() as u32;
             for j in 0..=nz {
                 for i in 0..=nx {
@@ -425,11 +435,16 @@ impl Escena {
                     let h = trazado::altura;
                     let e = 0.25;
                     let n = v3(h(p - v2(e, 0.0)) - h(p + v2(e, 0.0)), 2.0 * e, h(p - v2(0.0, e)) - h(p + v2(0.0, e))).norm();
-                    m.vert(p.y(h(p)), n, p, k, 1.0);
+                    m.vert(p.y(h(p) + sube), n, p, k, 1.0);
                 }
             }
+            let (dx, dz) = ((x1 - x0) / nx as f32, (z1 - z0) / nz as f32);
             for j in 0..nz as u32 {
                 for i in 0..nx as u32 {
+                    let (x, z) = (x0 + dx * i as f32, z0 + dz * j as f32);
+                    if hueco.is_some_and(|h| x >= h[0] && z >= h[1] && x + dx <= h[2] && z + dz <= h[3]) {
+                        continue;
+                    }
                     let a = b + j * (nx as u32 + 1) + i;
                     let f = nx as u32 + 1;
                     m.tri(a, a + f, a + f + 1);
@@ -437,12 +452,17 @@ impl Escena {
                 }
             }
         };
-        rejilla(px, pz, px + lado, pz + lado, 192, 192);
+        // El más fino, en las terrazas de las gradas; otro en el parque que sube hacia el muro norte.
+        let r = 17.0;
+        rejilla(c.x - r, c.y - r, c.x + r, c.y + r, 170, 170, ENCIMA, None);
+        rejilla(-150.0, -238.0, -52.0, -182.0, 98, 56, ENCIMA, None);
+        let r = r - 0.5;
+        rejilla(px, pz, px + lado, pz + lado, 192, 192, 0.0, Some([c.x - r, c.y - r, c.x + r, c.y + r]));
         let g = 9000.0;
-        rejilla(-g, -g, g, pz, 24, 14);
-        rejilla(-g, pz + lado, g, g, 24, 14);
-        rejilla(-g, pz, px, pz + lado, 14, 2);
-        rejilla(px + lado, pz, g, pz + lado, 14, 2);
+        rejilla(-g, -g, g, pz, 24, 14, 0.0, None);
+        rejilla(-g, pz + lado, g, g, 24, 14, 0.0, None);
+        rejilla(-g, pz, px, pz + lado, 14, 2, 0.0, None);
+        rejilla(px + lado, pz, g, pz + lado, 14, 2, 0.0, None);
         self.suelo = Some(sube_malla(&self.gl, &m, &[]));
     }
 
@@ -462,21 +482,25 @@ impl Escena {
     fn paso_arbol(&mut self) {
         let a = arboles::arbol_grande(self.calidad.hojas);
         let p = trazado::ARBOL;
-        let c = [Copia { p: p.y(trazado::altura(p) - 0.12), giro: 2.1, tam: 1.0, tinte: [1.0; 3], orden: 0.0 }];
-        self.siembra(&a, &c, [0.086, 0.136, 0.036]);
+        let (p, giro) = (p.y(trazado::altura(p) - 0.12), 2.1);
+        self.siembra(&a, &[Copia { p, giro, tam: 1.0, tinte: [1.0; 3], orden: 0.0 }], [0.086, 0.136, 0.036]);
+        let mut o = lindero::Piezas::new();
+        o.en(M4::coloca(p, giro, 1.0), |o| o.pon(arboles::guirnalda(&a)));
+        self.objetos.push(sube_malla(&self.gl, &o.m, &[]));
+        self.sueltos.extend(o.hilos);
     }
 
     fn paso_arboles(&mut self) {
         let q = self.calidad.hojas;
-        for (k, semilla) in [11u64, 29].into_iter().enumerate() {
-            let c: Vec<Copia> = trazado::ARBOLES
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| i % 2 == k)
-                .map(|(i, (p, r))| Copia { p: p.y(-0.1), giro: i as f32 * 1.9, tam: r / 11.8, tinte: if i == 1 { [1.12, 1.0, 0.8] } else { [1.0; 3] }, orden: 0.0 })
-                .collect();
-            self.siembra(&arboles::arbol_mayor(semilla, q), &c, [0.090, 0.136, 0.038]);
-        }
+        let planta = |i: usize, tam: f32| {
+            let (p, _) = trazado::ARBOLES[i];
+            Copia { p: p.y(-0.1), giro: i as f32 * 1.9, tam, tinte: [1.0; 3], orden: 0.0 }
+        };
+        // El de la esquina sur y el del redondel tienen su propia forma; los demás comparten una, girada y de otro tamaño.
+        let c: Vec<Copia> = (0..trazado::ARBOLES.len()).filter(|i| *i != 1 && *i != 4).map(|i| planta(i, trazado::ARBOLES[i].1 / 11.8)).collect();
+        self.siembra(&arboles::arbol_mayor(11, q), &c, [0.090, 0.136, 0.038]);
+        self.siembra(&arboles::arbol_ralo(q), &[planta(1, 1.0)], [0.108, 0.128, 0.040]);
+        self.siembra(&arboles::arbol_redondel(q), &[Copia { p: trazado::REDONDEL.0.y(0.05), ..planta(4, 1.0) }], [0.090, 0.138, 0.036]);
         let b = paisaje::bosque();
         for k in 0..3usize {
             let c: Vec<Copia> = b.iter().skip(k).step_by(3).copied().collect();
@@ -542,8 +566,7 @@ impl Escena {
         self.objetos.push(sube_malla(gl, &parque::poste(), &c));
         let c: Vec<Copia16> = trazado::faroles().iter().map(|p| copia(&M4::coloca(p.y(trazado::altura(*p)), 0.0, 1.0), [1.0; 3], 0.0)).collect();
         self.objetos.push(sube_malla(gl, &parque::farol(), &c));
-        let c: Vec<Copia16> = trazado::rampas().iter().map(|(p, u)| copia(&M4::coloca(p.y(0.0), mira(*u), 1.0), [1.0; 3], 0.0)).collect();
-        self.objetos.push(sube_malla(gl, &parque::rampa(), &c));
+
         let c: Vec<Copia16> = trazado::altos().iter().map(|(p, d)| copia(&M4::coloca(p.y(0.0), mira(*d), 1.0), [1.0; 3], 0.0)).collect();
         self.objetos.push(sube_malla(gl, &parque::alto(), &c));
         let c: Vec<Copia16> = parque::veintes().iter().map(|(p, g)| copia(&M4::coloca(p.y(0.0), *g, 1.0), [1.0; 3], 0.0)).collect();
@@ -587,7 +610,7 @@ impl Escena {
         let mut d = [0.0f32; 132];
         d[64 + 11 * 4 + 3] = 0.52;
         self.bloque.pon(&gl, &d);
-        let n = self.calidad.mapa / 2;
+        let n = self.calidad.mapa;
         let alt = Lienzo::new(&gl, n, n);
         let prof = gl.create_renderbuffer().unwrap_throw();
         gl.bind_renderbuffer(Gl::RENDERBUFFER, Some(&prof));
@@ -619,6 +642,9 @@ impl Escena {
             }
         }
         alt.lee(&gl, 9);
+        // La sombra de contacto se saca de una copia a la mitad: con menos puntos basta y va más rápido.
+        gl.generate_mipmap(Gl::TEXTURE_2D);
+        gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MIN_FILTER, Gl::LINEAR_MIPMAP_NEAREST as i32);
 
         // Los dos mapas en una sola pasada.
         let n = self.calidad.mapa;
@@ -632,9 +658,7 @@ impl Escena {
         gl.viewport(0, 0, n, n);
         let p = &self.p.mapa;
         p.usa(&gl);
-        let plano = Self::plano();
-        let bloque = Bloque::new(&gl, 400 * 4, 1);
-        bloque.pon(&gl, &plano);
+
         gl.disable(Gl::DEPTH_TEST);
         // Por franjas, para que ningún dibujo tome demasiado tiempo en tarjetas lentas.
         gl.enable(Gl::SCISSOR_TEST);
@@ -650,13 +674,24 @@ impl Escena {
         self.texturas.extend([ta, tb]);
     }
 
-    /// El plano como lo lee `mapa.frag`: ocho filas que dicen dónde empieza y cuánto mide cada lista, y las listas.
+    /// El plano como lo lee `plano.glsl`: las filas que dicen dónde empieza y cuánto mide cada lista, y las listas.
     fn plano() -> Vec<f32> {
         use trazado::*;
-        let mut v = vec![[0.0f32; 4]; 8];
-        let tramos = |s: &mut dyn Iterator<Item = &Tramo>| -> Vec<[f32; 4]> { s.flat_map(|s| [[s.a.x, s.a.y, s.b.x, s.b.y], [s.m, 0.0, 0.0, 0.0]]).collect() };
-        let calles = tramos(&mut calles());
-        let vias = tramos(&mut VIAS.iter());
+        let mut v = vec![[0.0f32; 4]; 11];
+        let tramo = |a: V2, b: V2, m: f32| [[a.x, a.y, b.x, b.y], [m, 0.0, 0.0, 0.0]];
+        let calles: Vec<[f32; 4]> = CALLES
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| {
+                // Las de corte recto se alargan en el mapa; el sombreador las corta donde es.
+                let b = if s.corte { s.b + s.u() * 14.0 } else { s.b };
+                let [e0, e1] = [0, 1].map(|k| encuentro(i, k).map_or([0.0, 0.0, 0.0, 0.0], |e| [e.p.x, e.p.y, e.n.x, e.n.y]));
+                [[s.a.x, s.a.y, b.x, b.y], [s.m, s.rango, if s.corte { s.largo() } else { 1e4 }, 0.0], e0, e1]
+            })
+            .collect();
+        let vias: Vec<[f32; 4]> = VIAS.iter().flat_map(|s| tramo(s.a, s.b, s.m)).collect();
+        let tierra: Vec<[f32; 4]> = TERRACERIA.iter().flat_map(|(a, b, m)| tramo(*a, *b, *m)).collect();
+        let grava: Vec<[f32; 4]> = GRAVA.iter().map(|(c, r, e)| [c.x, c.y, *r, *e]).collect();
         let contorno: Vec<[f32; 4]> = CONTORNO.iter().map(|p| [p.x, p.y, 0.0, 0.0]).collect();
         let senderos: Vec<[f32; 4]> = senderos().iter().map(|(a, b)| [a.x, a.y, b.x, b.y]).collect();
         let mut luces: Vec<[f32; 4]> = postes()
@@ -671,18 +706,21 @@ impl Escena {
             luces.push([PORTICO.x + x, PORTICO.y, 5.4, 1.0]);
         }
         luces.push([KIOSCO.x, KIOSCO.y, 3.8, 0.9]);
+        // Debajo del árbol grande, la luz de sus bombillos.
+        luces.push([ARBOL.x, ARBOL.y, 9.6, 0.95]);
         for x in [-4.4f32, 0.0, 4.4] {
             let p = PABELLON + v2(x, 0.0).y(0.0).gira_y(PABELLON_GIRO).xz();
             luces.push([p.x, p.y, 3.6, 0.7]);
         }
-        let anillos = vec![[CIRCULO.x, CIRCULO.y, CIRCULO_R, 1.05], [ANILLO.0.x, ANILLO.0.y, ANILLO.1, 0.9], [PLAZOLETA.x, PLAZOLETA.y, PLAZOLETA_R, 0.0]];
-        for (i, (l, de)) in [(calles, 2), (vias, 2), (contorno, 1), (senderos, 1), (luces, 1), (anillos, 1)].into_iter().enumerate() {
+        let anillos = vec![[CIRCULO.x, CIRCULO.y, CIRCULO_R, 1.05], [ANILLO.0.x, ANILLO.0.y, ANILLO.1, 0.9], [PLAZA.x, PLAZA.y, PLAZA_R, 0.0]];
+        for (i, l, de) in [(0, calles, 4), (1, vias, 2), (2, contorno, 1), (3, senderos, 1), (4, luces, 1), (5, anillos, 1), (9, grava, 1), (10, tierra, 2)] {
             v[i] = [v.len() as f32, (l.len() / de) as f32, SENDERO_M, 0.0];
             v.extend(l);
         }
-        v[6] = [MAPA_X, MAPA_Z, MAPA_LADO, 0.0];
+        v[6] = [MAPA_X, MAPA_Z, MAPA_LADO, BOCA.2];
         v[7] = [ANTESALA.0.x, ANTESALA.0.y, ANTESALA.1.x, ANTESALA.1.y];
-        assert!(v.len() <= 400, "el plano no cabe en el bloque: {}", v.len());
+        v[8] = [BOCA.0.x, BOCA.0.y, BOCA.1.x, BOCA.1.y];
+        assert!(v.len() <= PLANO, "el plano no cabe en el bloque: {}", v.len());
         v.into_flattened()
     }
 
@@ -995,7 +1033,7 @@ impl Escena {
             let p = &self.p.suelo;
             p.usa(&gl);
             p.m4(&gl, "uProy", &vp.0);
-            p.v4(&gl, "uArbol", [trazado::ARBOL.x, trazado::ARBOL.y, 16.0, 0.0]);
+
             s.pinta(&gl);
         }
         if let Some(s) = self.montes.as_ref().filter(|_| om & 256 == 0) {

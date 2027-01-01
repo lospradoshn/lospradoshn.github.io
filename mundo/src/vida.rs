@@ -14,12 +14,12 @@ use crate::trazado::*;
 /// Altura donde se puede estar parado: terreno, gradas, kioscos, aceras del pórtico y jardineras.
 pub fn piso(p: V2) -> f32 {
     let mut h = altura(p);
-    let q = p - PLAZOLETA;
-    let r = q.len();
-    let e = eje_gradas();
-    if r < 13.0 && q.cruz(e).atan2(q.dot(e)).abs() < GRADAS_ABRE {
-        for (g, y) in GRADAS {
-            if r > g && r < g + 0.95 {
+    if let Some(y) = asiento(p) {
+        h = h.max(y);
+        let t = eje_gradas().gira(en_gradas(p).1);
+        for (c, y) in parque::escalones() {
+            let d = p - c;
+            if d.dot(t).abs() < 0.19 && d.cruz(t).abs() < 0.62 {
                 h = h.max(y);
             }
         }
@@ -40,12 +40,15 @@ pub fn piso(p: V2) -> f32 {
             h = h.max(0.2);
         }
     }
+    if (p - REDONDEL.0).len() < REDONDEL.1 + 0.22 {
+        h = h.max(0.2);
+    }
     h
 }
 
 /// Obstáculos redondos: centro y radio.
 fn redondos() -> Vec<(V2, f32)> {
-    let mut v = vec![(ARBOL, 2.5)];
+    let mut v = vec![(ARBOL, 2.5), (REDONDEL.0, 1.9)];
     v.extend(ARBOLES.iter().map(|(p, r)| (*p, r * 0.10)));
     v.extend(postes().iter().map(|p| (p.p, 0.2)));
     v.extend(faroles().iter().map(|p| (*p, 0.35)));
@@ -135,16 +138,63 @@ impl Terreno {
         }
         p
     }
+
+    /// Qué parte del camino de `a` a `b` queda libre de casas y del muro, de 0 a 1. Así la cámara no se mete en ellos.
+    fn despeja(&self, a: V3, b: V3, avance: f32) -> f32 {
+        let (p, q, d) = (a.xz(), b.xz(), b - a);
+        let mut k = 1.0f32;
+        for c in self.casas.iter().filter(|c| c.orden <= avance) {
+            let m = c.marco();
+            if dist_seg(m, p, q) > 10.0 {
+                continue;
+            }
+            // En el marco de la casa es una caja derecha: se busca por dónde entra el camino.
+            let (l, e) = (c.frente.perp(), c.corto());
+            let en = |v: V2| v2(v.dot(l), v.dot(c.frente));
+            let (o, r) = (en(p - m) + v2(0.0, 2.2 * e), en(q - p));
+            let (mut t0, mut t1) = (0.0f32, 1.0f32);
+            for (o, r, h) in [(o.x, r.x, 5.55), (o.y, r.y, 6.4 * e + 0.25)] {
+                if r.abs() < 1e-4 {
+                    if o.abs() > h {
+                        t1 = -1.0;
+                    }
+                    continue;
+                }
+                let (u, v) = ((-h - o) / r, (h - o) / r);
+                t0 = t0.max(u.min(v));
+                t1 = t1.min(u.max(v));
+            }
+            if t0 < t1 && a.y + d.y * t0 < ALTO_CASA {
+                k = k.min(t0);
+            }
+        }
+        // El muro perimetral, hasta donde empieza la cerca.
+        for (c, e, _) in &self.muros[..CONTORNO.len() - 1] {
+            let (r, s) = (q - p, *e - *c);
+            let n = r.cruz(s);
+            if n.abs() < 1e-5 {
+                continue;
+            }
+            let (t, u) = ((*c - p).cruz(s) / n, (*c - p).cruz(r) / n);
+            if (0.0..1.0).contains(&t) && (0.0..=1.0).contains(&u) && a.y + d.y * t < lindero::MURO + 0.5 {
+                k = k.min(t);
+            }
+        }
+        k
+    }
 }
+
+/// Hasta qué altura una casa tapa la vista.
+const ALTO_CASA: f32 = 6.6;
 
 // ---------------------------------------------------------------- paseo
 
 /// Las semillas escondidas y lo que cuenta cada una.
 pub const SEMILLAS: [(V2, &str); 7] = [
-    (v2(183.0, -23.0), "Este es el árbol del logo de Los Prados. Las gradas miran a la plazoleta redonda."),
+    (v2(183.0, -23.0), "Este es el árbol del logo de Los Prados. Las gradas miran a la plaza redonda."),
     (v2(190.4, -65.0), "Un sendero redondo rodea los juegos. Al lado queda la cancha."),
     (v2(154.6, -45.5), "El kiosco tiene ocho lados y techo rojo."),
-    (v2(160.4, -118.2), "El kiosco grande queda al final de la calle norte. Tiene arcos blancos y una barra de ladrillo."),
+    (v2(160.4, -118.2), "El kiosco grande queda al final de la calle norte. Tiene arcos blancos, parrilla y lavamanos."),
     (v2(19.2, 110.6), "Este árbol tiene su propio anillo de concreto, con bancas alrededor."),
     (v2(-60.6, 84.0), "Este parque va de una calle a la otra y tiene estacionamiento para visitas."),
     (v2(-87.0, -207.0), "Junto al muro norte también hay columpios y bancas."),
@@ -155,6 +205,8 @@ pub struct Mandos {
     /// Hacia dónde empuja la persona, relativo a la cámara: x derecha, y adelante. Largo máximo 1.
     pub empuje: V2,
     pub salta: bool,
+    /// Va a toda prisa.
+    pub corre: bool,
 }
 
 pub struct Paseo {
@@ -171,6 +223,12 @@ pub struct Paseo {
     pub halladas: [bool; 7],
     pub ojo: V3,
     pub mira: V3,
+    /// Qué tanto va a toda prisa, de 0 a 1.
+    pub prisa: f32,
+    /// Distancia de la cámara (1 = la normal), la que se pidió, y qué parte cabe sin meterse en una casa.
+    lejos: f32,
+    lejos_meta: f32,
+    libre: f32,
     /// Bajada en la hoja, cuando el paseo empieza desde el aire.
     baja: Option<Bajada>,
 }
@@ -188,6 +246,13 @@ pub const CORRE: f32 = 6.4;
 /// Metros que avanza en cada ciclo de patas.
 const ZANCADA: f32 = 2.7;
 
+/// A toda prisa corre esto más rápido.
+const PRISA: f32 = 0.75;
+/// Qué tanto se puede acercar y alejar la cámara: de lejos se alcanza a ver un poste entero, pero no el árbol grande.
+const LEJOS: (f32, f32) = (0.55, 3.6);
+/// Distancia normal de la cámara.
+const DETRAS: f32 = 4.3;
+
 impl Paseo {
     pub fn new() -> Paseo {
         let p = v2(172.0, -52.0);
@@ -204,10 +269,19 @@ impl Paseo {
             halladas: [false; 7],
             ojo: V3::CERO,
             mira: V3::CERO,
+            prisa: 0.0,
+            lejos: 1.0,
+            lejos_meta: 1.0,
+            libre: 1.0,
             baja: None,
         };
         s.camara(1.0, 1.6);
         s
+    }
+
+    /// Acerca o aleja la cámara: multiplica la distancia por `k`.
+    pub fn acerca(&mut self, k: f32) {
+        self.lejos_meta = (self.lejos_meta * k).clamp(LEJOS.0, LEJOS.1);
     }
 
     /// Empieza donde está Praditos, con la cámara mirando hacia `yaw`. Si va por el aire, primero baja en su hoja hasta `suelo`.
@@ -284,7 +358,9 @@ impl Paseo {
         // Adelante de la cámara en el plano.
         let ade = v2(self.yaw.sin(), self.yaw.cos());
         let der = v2(-ade.y, ade.x);
-        let quiere = (ade * e.y + der * e.x) * CORRE;
+        let prisa = if m.corre && fuerza > 0.05 { 1.0 } else { 0.0 };
+        self.prisa += (prisa - self.prisa) * (1.0 - (-dt * 4.5).exp());
+        let quiere = (ade * e.y + der * e.x) * (CORRE * (1.0 + PRISA * self.prisa));
         let k = 1.0 - (-dt * if fuerza > 0.05 { 7.0 } else { 9.0 }).exp();
         self.vel.x += (quiere.x - self.vel.x) * k;
         self.vel.z += (quiere.y - self.vel.z) * k;
@@ -292,13 +368,18 @@ impl Paseo {
             self.vel.y = 5.4;
             self.en_suelo = false;
         }
-        let q = terreno.libera(v2(self.p.x + self.vel.x * dt, self.p.z + self.vel.z * dt), 0.34, avance);
-        // Sube solo los escalones bajos; los demás, saltando.
-        let (aqui, alla) = (self.p.y, piso(q));
-        if alla - aqui > 0.50 {
-            self.vel.x *= 0.2;
-            self.vel.z *= 0.2;
-        } else {
+        // Avanza en pasos cortos: aunque vaya rápido, no alcanza a saltarse una pared.
+        let avanza = v2(self.vel.x, self.vel.z) * dt;
+        let pasos = (avanza.len() / 0.22).ceil().max(1.0);
+        for _ in 0..pasos as usize {
+            let q = terreno.libera(self.p.xz() + avanza / pasos, 0.34, avance);
+            // Sube solo los escalones bajos; los demás, saltando.
+            let aqui = if self.en_suelo { self.p.y.max(piso(self.p.xz())) } else { self.p.y };
+            if piso(q) - aqui > 0.50 {
+                self.vel.x *= 0.2;
+                self.vel.z *= 0.2;
+                break;
+            }
             self.p.x = q.x;
             self.p.z = q.y;
         }
@@ -330,11 +411,17 @@ impl Paseo {
         } else {
             self.tiempo_quieto += dt;
         }
-        self.paso += self.rapidez * dt / ZANCADA;
+        // A toda prisa la zancada es más larga, no solo más seguida.
+        self.paso += self.rapidez * dt / (ZANCADA * (1.0 + 0.35 * self.prisa));
         // La cámara se acomoda detrás mientras corre hacia adelante.
         if fuerza > 0.2 && e.y > -0.3 {
             self.yaw -= e.x * dt * 1.5;
         }
+        self.lejos += (self.lejos_meta - self.lejos) * (1.0 - (-dt * 7.0).exp());
+        let (foco, ojo) = self.detras(self.lejos);
+        let libre = (terreno.despeja(foco, ojo, avance) * 0.97).max(1.1 / (DETRAS * self.lejos)).min(1.0);
+        // Se acerca de inmediato y se aleja con calma.
+        self.libre += (libre - self.libre) * (1.0 - (-dt * if libre < self.libre { 18.0 } else { 2.6 }).exp());
         self.camara(1.0 - (-dt * 7.0).exp(), 1.0);
         let hallo = SEMILLAS.iter().enumerate().find(|(i, s)| !self.halladas[*i] && (s.0 - self.p.xz()).len() < 1.35).map(|x| x.0);
         if let Some(i) = hallo {
@@ -343,12 +430,20 @@ impl Paseo {
         hallo
     }
 
-    fn camara(&mut self, k: f32, lejos: f32) {
-        let d = 4.3 * lejos;
+    /// La cabeza de Praditos y dónde va la cámara a `lejos` veces la distancia normal.
+    fn detras(&self, lejos: f32) -> (V3, V3) {
+        let d = DETRAS * lejos;
         let (s, c) = self.pitch.sin_cos();
-        let atras = v3(self.yaw.sin(), 0.0, self.yaw.cos());
-        let meta = self.p + v3(0.0, 0.95, 0.0) - atras * (d * c) + v3(0.0, d * s + 0.35, 0.0);
-        let mira = self.p + v3(0.0, 0.95, 0.0) + atras * 0.9;
+        let foco = self.p + v3(0.0, 1.30, 0.0);
+        (foco, foco - v3(self.yaw.sin(), 0.0, self.yaw.cos()) * (d * c) + v3(0.0, d * s, 0.0))
+    }
+
+    fn camara(&mut self, k: f32, lejos: f32) {
+        let lejos = lejos * self.lejos * self.libre;
+        let (_, meta) = self.detras(lejos);
+        // De lejos mira un poco más arriba, para que quepan los postes.
+        let sube = 0.95 + 0.50 * (lejos - 1.0).max(0.0);
+        let mira = self.p + v3(0.0, sube, 0.0) + v3(self.yaw.sin(), 0.0, self.yaw.cos()) * 0.9;
         if k >= 1.0 {
             self.ojo = meta;
             self.mira = mira;
@@ -433,7 +528,11 @@ impl Default for Trafico {
             eje(160.0, 5.2),
             eje(142.0, 4.2),
             (v2(0.3, 35.0), 1.7),
-            (v2(143.6, 127.8), 1.7),
+            // Le da la vuelta al redondel por su derecha.
+            (v2(128.2, 117.9), 0.0),
+            (v2(131.3, 127.7), 0.0),
+            (v2(135.6, 132.4), 0.0),
+            (v2(137.4, 145.0), 1.7),
             (v2(128.5, 169.5), 1.7),
             (v2(5.1, 134.7), 4.9),
             eje(160.0, CARRIL),
@@ -689,7 +788,7 @@ mod pruebas {
                 for (a, b, w) in JARDINERAS_AVENIDA {
                     assert!(dist_seg(p, a, b) > w + 0.95, "pisa una jardinera en {p:?}");
                 }
-                assert!((p - ISLA_ARBOL.0).len() > ISLA_ARBOL.1 + 0.95, "pisa la isla del árbol");
+                assert!((p - REDONDEL.0).len() > REDONDEL.1 + 0.95, "pisa el redondel del árbol en {p:?}");
             }
             antes = v;
         }
@@ -706,9 +805,10 @@ mod pruebas {
                 if i % 240 == 0 {
                     s.yaw = az.en(0.0, TAU);
                 }
-                let m = Mandos { empuje: v2(az.en(-0.2, 0.2), 1.0), salta: az.si(0.01) };
+                // La mitad del tiempo va a toda prisa, y a ratos en un equipo lento.
+                let m = Mandos { empuje: v2(az.en(-0.2, 0.2), 1.0), salta: az.si(0.01), corre: (i / 480) % 2 == 1 };
                 let antes = s.p.xz();
-                s.cuadro(&m, 1.0 / 60.0, &t, 0.5);
+                s.cuadro(&m, if (i / 720) % 3 == 2 { 0.05 } else { 1.0 / 60.0 }, &t, 0.5);
                 let p = s.p.xz();
                 assert!(s.p.y.is_finite() && s.p.y > -0.2 && s.p.y < 5.0, "{:?}", s.p);
                 assert!((p - ARBOL).len() > 2.4);
@@ -744,9 +844,52 @@ mod pruebas {
         assert!((s.p.y - piso(s.p.xz())).abs() < 0.01);
         assert!((s.p.xz() - v2(18.0, 112.0)).len() < 2.0);
         for _ in 0..60 {
-            s.cuadro(&Mandos { empuje: v2(0.0, 1.0), salta: false }, 1.0 / 60.0, &t, 0.5);
+            s.cuadro(&ADELANTE, 1.0 / 60.0, &t, 0.5);
         }
         assert_eq!(s.gesto(), Gesto::Corre);
+    }
+
+    const ADELANTE: Mandos = Mandos { empuje: v2(0.0, 1.0), salta: false, corre: false };
+
+    /// A toda prisa corre más, y la cámara se acerca y se aleja sin meterse en las casas.
+    #[test]
+    fn la_prisa_y_la_camara() {
+        let t = Terreno::default();
+        // Por la avenida, hacia el norte.
+        let inicio = v2(4.6, 120.0);
+        let corre = |prisa: bool| {
+            let mut s = Paseo::desde(inicio.y(0.0), PI, PI, inicio, &t, 1.0);
+            let mut max = 0.0f32;
+            for _ in 0..200 {
+                s.cuadro(&Mandos { corre: prisa, ..ADELANTE }, 1.0 / 60.0, &t, 1.0);
+                max = max.max(s.rapidez);
+            }
+            max
+        };
+        let (normal, prisa) = (corre(false), corre(true));
+        assert!((normal - CORRE).abs() < 0.2 && prisa > normal * 1.6 && prisa < normal * 1.9, "{normal} {prisa}");
+        let mut s = Paseo::desde(inicio.y(0.0), PI, PI, inicio, &t, 1.0);
+        let dist = |s: &mut Paseo, k: f32| {
+            s.acerca(k);
+            for _ in 0..240 {
+                s.cuadro(&Mandos::default(), 1.0 / 60.0, &t, 1.0);
+            }
+            (s.ojo - s.p).len()
+        };
+        let (cerca, lejos) = (dist(&mut s, 0.01), dist(&mut s, 1e4));
+        assert!(cerca < 3.2 && lejos > 13.0 && lejos < 18.0, "de {cerca} a {lejos} m");
+        // Pegado al frente de una casa, de espaldas a ella, la cámara no queda adentro.
+        for c in t.casas.iter().step_by(7) {
+            let p = t.libera(c.centro + c.frente * (c.fondo * 0.5 + 0.6), 0.34, 1.0);
+            let yaw = c.frente.x.atan2(c.frente.y);
+            let mut s = Paseo::desde(p.y(0.0), yaw, yaw, p, &t, 1.0);
+            s.acerca(1e4);
+            for _ in 0..240 {
+                s.cuadro(&Mandos::default(), 1.0 / 60.0, &t, 1.0);
+            }
+            let q = s.ojo.xz();
+            assert!(s.ojo.y > ALTO_CASA - 0.5 || (t.libera(q, 0.05, 1.0) - q).len() < 0.05, "la cámara quedó dentro de una casa: {:?}", s.ojo);
+        }
     }
 
     #[test]
@@ -763,7 +906,7 @@ mod pruebas {
         for _ in 0..1200 {
             let d = SEMILLAS[1].0 - s.p.xz();
             s.yaw = d.x.atan2(d.y);
-            hallo = hallo.or(s.cuadro(&Mandos { empuje: v2(0.0, 1.0), salta: false }, 1.0 / 60.0, &t, 0.5));
+            hallo = hallo.or(s.cuadro(&ADELANTE, 1.0 / 60.0, &t, 0.5));
         }
         assert_eq!(hallo, Some(1));
         assert_eq!(s.cuantas(), 1);

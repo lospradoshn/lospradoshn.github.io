@@ -39,6 +39,16 @@ struct Partes {
     losas: Vec<HtmlElement>,
 }
 
+/// La cámara que se deja atrás: se mezcla con la nueva mientras dura el cambio.
+struct Enlace {
+    de: Camara,
+    /// Cuánto falta, de 1 a 0, y cuántos segundos toma.
+    falta: f32,
+    dura: f32,
+    /// Cuánto sube a medio camino, para pasar por encima de las casas.
+    arco: f32,
+}
+
 /// Vigila la fluidez y baja la resolución antes de que se note lento.
 struct Ritmo {
     escala: f32,
@@ -56,8 +66,9 @@ pub struct App {
     partes: Partes,
     antes: f64,
     pub t: f32,
-    /// Posición de scroll en que cada sección queda centrada.
+    /// Posición de scroll en que cada sección queda centrada, y en la que la dejan los enlaces.
     anclas: Vec<f32>,
+    paradas: Vec<f32>,
     p: f32,
     raton: V2,
     pub raton_meta: V2,
@@ -77,11 +88,14 @@ pub struct App {
     pub teclas: u8,
     pub palanca: V2,
     pub salta: bool,
+    pub corre: bool,
+    /// Lo que hace la rueda del ratón durante el paseo. Solo se conecta mientras dura.
+    pub rueda: Option<js_sys::Function>,
     pub sonido: Option<Sonido>,
     ritmo: Ritmo,
     sereno: bool,
-    /// Cámara anterior y cuánto falta para soltarla, al entrar y salir del paseo.
-    enlace: Option<(Camara, f32)>,
+    /// Al entrar y salir del paseo, y al saltar a una sección.
+    enlace: Option<Enlace>,
     cam: Camara,
     /// El ratón está sobre Praditos.
     encima: bool,
@@ -127,6 +141,7 @@ impl App {
             antes: reloj(),
             t: 0.0,
             anclas: Vec::new(),
+            paradas: Vec::new(),
             p: 0.0,
             raton: V2::default(),
             raton_meta: V2::default(),
@@ -144,6 +159,8 @@ impl App {
             teclas: 0,
             palanca: V2::default(),
             salta: false,
+            corre: false,
+            rueda: None,
             sonido: None,
             ritmo: Ritmo { escala: 1.0, techo: 1.0, tiempos: Vec::new(), buenos: 0, saltar: 90, fijo: false },
             sereno: cumple("(prefers-reduced-motion: reduce)"),
@@ -173,6 +190,38 @@ impl App {
                 if i == 0 { 0.0 } else { (r.top() as f32 + y + r.height() as f32 * 0.5 - alto * 0.5).clamp(0.0, fondo.max(1.0)) }
             })
             .collect();
+        // Casi siempre es la misma. Donde la losa corre con la página (el formulario en pantallas chicas), el enlace la
+        // deja completa debajo de la cabecera.
+        let quieta = |l: &HtmlElement| {
+            let estilo = ventana().get_computed_style(l).ok().flatten();
+            estilo.and_then(|s| s.get_property_value("position").ok()).is_none_or(|p| p == "sticky")
+        };
+        self.paradas = self
+            .anclas
+            .iter()
+            .zip(&self.partes.losas)
+            .map(|(a, l)| if quieta(l) { *a } else { (l.get_bounding_client_rect().top() as f32 + y - 84.0).clamp(*a, fondo.max(*a)) })
+            .collect();
+    }
+
+    /// Lleva la página a una sección, justo a la altura en que el recorrido descansa, y la cámara vuela directo hasta ahí.
+    pub fn ve_a(&mut self, i: usize) {
+        self.mide();
+        let Some(y) = self.paradas.get(i) else { return };
+        ventana().scroll_to_with_x_and_y(0.0, *y as f64);
+        if self.paseo.is_some() || self.fija.is_some() || self.p_fijo.is_some() || (self.p - i as f32).abs() < 0.3 {
+            return;
+        }
+        if !self.sereno {
+            let d = (tomas::camino(i as f32).ojo - self.cam.ojo).len();
+            self.enlace = Some(Enlace { de: self.cam, falta: 1.0, dura: (0.9 + d / 260.0).min(2.0), arco: (d * 0.20).min(70.0) });
+        }
+        self.p = i as f32;
+    }
+
+    /// Dónde deja la página un enlace a la sección.
+    pub fn parada(&self, i: usize) -> f32 {
+        self.paradas.get(i).copied().unwrap_or(0.0)
     }
 
     fn p_meta(&self) -> f32 {
@@ -235,7 +284,7 @@ impl App {
         if self.paseo.is_some() {
             return;
         }
-        self.enlace = Some((self.cam, 1.0));
+        self.enlace = Some(Enlace { de: self.cam, falta: 1.0, dura: 1.1, arco: 0.0 });
         let terreno = self.terreno.get_or_insert_with(Terreno::default);
         let i = (self.p.round() as usize).min(TOMAS.len() - 1);
         self.paseo = Some(match self.e.actor {
@@ -249,6 +298,10 @@ impl App {
         self.encima = false;
         clase(&self.partes.cuerpo, "toca", false);
         self.teclas = 0;
+        self.corre = false;
+        if let Some(f) = &self.rueda {
+            let _ = self.lienzo.add_event_listener_with_callback("wheel", f);
+        }
         clase(&self.partes.cuerpo, "paseando", true);
         id("hud").set_hidden(false);
         let tactil = cumple("(pointer: coarse)");
@@ -270,8 +323,11 @@ impl App {
         if self.paseo.take().is_none() {
             return;
         }
-        self.enlace = Some((self.cam, 1.0));
+        self.enlace = Some(Enlace { de: self.cam, falta: 1.0, dura: 1.1, arco: 0.0 });
         self.palanca = V2::default();
+        if let Some(f) = &self.rueda {
+            let _ = self.lienzo.remove_event_listener_with_callback("wheel", f);
+        }
         clase(&self.partes.cuerpo, "paseando", false);
         id("hud").set_hidden(true);
         self.toma_dicha = usize::MAX;
@@ -472,9 +528,9 @@ impl App {
                 empuje = empuje.norm();
             }
             let salta = std::mem::take(&mut self.salta);
-            let avance = self.avance;
+            let (avance, corre) = (self.avance, self.corre);
             let hallo = match (&mut self.paseo, &self.terreno) {
-                (Some(p), Some(t)) => p.cuadro(&Mandos { empuje, salta }, dt, t, avance),
+                (Some(p), Some(t)) => p.cuadro(&Mandos { empuje, salta, corre }, dt, t, avance),
                 _ => None,
             };
             if let Some(i) = hallo {
@@ -493,17 +549,23 @@ impl App {
         let mut cam = match (&self.fija, &self.paseo) {
             (Some(c), _) => *c,
             (None, Some(p)) => {
-                Camara { ojo: p.ojo, mira: p.mira, fov: if self.e.ancho < self.e.alto { 1.18 } else { 0.96 }, corre: V2::default(), foco: [0.5, 0.2, 0.0] }
+                let fov = if self.e.ancho < self.e.alto { 1.18 } else { 0.96 };
+                Camara { ojo: p.ojo, mira: p.mira, fov: fov + if self.sereno { 0.0 } else { 0.09 * p.prisa }, corre: V2::default(), foco: [0.5, 0.2, 0.0] }
             }
             _ => self.camara(dt),
         };
-        if let Some((a, r)) = &mut self.enlace {
-            *r -= dt / 1.1;
-            let k = sat(*r);
+        if let Some(e) = &mut self.enlace {
+            e.falta -= dt / e.dura;
+            let (a, k) = (&e.de, sat(e.falta));
             let k = k * k * (3.0 - 2.0 * k);
-            cam =
-                Camara { ojo: cam.ojo.lerp(a.ojo, k), mira: cam.mira.lerp(a.mira, k), fov: mezcla(cam.fov, a.fov, k), corre: cam.corre.lerp(a.corre, k), foco: cam.foco };
-            if *r <= 0.0 {
+            cam = Camara {
+                ojo: cam.ojo.lerp(a.ojo, k) + v3(0.0, 4.0 * k * (1.0 - k) * e.arco, 0.0),
+                mira: cam.mira.lerp(a.mira, k),
+                fov: mezcla(cam.fov, a.fov, k),
+                corre: cam.corre.lerp(a.corre, k),
+                foco: cam.foco,
+            };
+            if e.falta <= 0.0 {
                 self.enlace = None;
             }
         }

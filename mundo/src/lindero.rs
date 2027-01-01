@@ -76,10 +76,14 @@ impl Piezas {
         t.tri(i[0], i[2], i[3]);
     }
 
-    pub fn junta(&mut self, o: Piezas) {
+    /// Agrega otra obra en el marco actual.
+    pub fn pon(&mut self, o: Piezas) {
         self.m.junta(&o.m);
         self.telas.junta(&o.telas);
-        self.hilos.extend(o.hilos);
+        for h in o.hilos {
+            let p = |a: [f32; 3]| v3(a[0], a[1], a[2]);
+            self.hilo(p(h.a), p(h.b), h.ancho, h.tono);
+        }
     }
 }
 
@@ -109,6 +113,39 @@ fn pilastra(m: &mut Malla, p: V2, u: V2, alto: f32, w: f32) {
     });
 }
 
+/// Portón de la salida secundaria: dos hojas de lámina verde entre pilares blancos. Arriba sigue la misma cerca del muro.
+fn salida(o: &mut Piezas) {
+    let (lado, c, m) = SALIDA;
+    let u = (CONTORNO[lado + 1] - CONTORNO[lado]).norm();
+    let verde = pinta(0x1f4437, 0.45, Mat::Lamina);
+    let marco = pinta(0x1a392e, 0.45, Mat::Metal);
+    let blanco = pinta(0xe9e8e2, 0.85, Mat::Pintura);
+    // En este marco, x sigue el muro y z mira hacia adentro o hacia afuera.
+    o.en(M4::coloca(c.y(0.0), (-u.y).atan2(u.x), 1.0), |o| {
+        let g = &mut o.m;
+        for s in [-1.0f32, 1.0] {
+            let x = s * (m + 0.17);
+            g.caja_caras(v3(x - 0.17, -0.1, -0.20), v3(x + 0.17, MURO + 0.06, 0.20), blanco, 0b110111);
+            // Hoja: lámina por las dos caras, con marco y una luz al centro.
+            let (x0, x1) = if s < 0.0 { (-m + 0.05, -0.035) } else { (0.035, m - 0.05) };
+            let (y0, y1) = (0.07, MURO - 0.05);
+            g.quad(v3(x0, y0, 0.03), v3(x1, y0, 0.03), v3(x1, y1, 0.03), v3(x0, y1, 0.03), verde);
+            g.quad(v3(x1, y0, -0.03), v3(x0, y0, -0.03), v3(x0, y1, -0.03), v3(x1, y1, -0.03), verde);
+            for (p, q) in [
+                (v3(x0, y0, -0.045), v3(x1, y0 + 0.07, 0.045)),
+                (v3(x0, y1 - 0.07, -0.045), v3(x1, y1, 0.045)),
+                (v3(x0, y0 + 0.07, -0.045), v3(x0 + 0.06, y1 - 0.07, 0.045)),
+                (v3(x1 - 0.06, y0 + 0.07, -0.045), v3(x1, y1 - 0.07, 0.045)),
+            ] {
+                g.caja(p, q, marco);
+            }
+            for y in [0.45f32, 1.25, 2.05] {
+                g.cilindro(v3(s * (m - 0.01), y - 0.09, 0.05), v3(s * (m - 0.01), y + 0.09, 0.05), 0.035, 0.035, 8, marco);
+            }
+        }
+    });
+}
+
 /// El muro perimetral por tramos, para no dibujar los que quedan fuera de la vista.
 pub fn muro() -> Vec<Piezas> {
     let mut v = Vec::new();
@@ -120,9 +157,21 @@ pub fn muro() -> Vec<Piezas> {
             let (p, q) = (a.lerp(b, k as f32 / partes as f32), a.lerp(b, (k + 1) as f32 / partes as f32));
             let mut o = Piezas::new();
             let u = (q - p).norm();
-            let postes = pared(&mut o.m, p, q, MURO, 0.16, 3.4);
+            // En la salida secundaria la pared se abre y va el portón; la cerca de arriba sigue completa.
+            let mut postes = Vec::new();
+            if i == SALIDA.0 {
+                for (p, q) in [(p, SALIDA.1 - u * (SALIDA.2 + 0.3)), (SALIDA.1 + u * (SALIDA.2 + 0.3), q)] {
+                    if (q - p).dot(u) > 0.5 {
+                        postes.extend(pared(&mut o.m, p, q, MURO, 0.16, 3.4));
+                    }
+                }
+                salida(&mut o);
+                postes.push(SALIDA.1);
+            } else {
+                postes = pared(&mut o.m, p, q, MURO, 0.16, 3.4);
+            }
             for (j, c) in postes.iter().enumerate() {
-                if j > 0 || k == 0 {
+                if (j > 0 || k == 0) && (i != SALIDA.0 || (*c - SALIDA.1).len() > SALIDA.2 + 0.5) {
                     pilastra(&mut o.m, *c, u, MURO + 0.02, 0.13);
                 }
                 // Poste de la cerca, apenas inclinado hacia adentro.
@@ -220,7 +269,23 @@ pub fn cadenas() -> Vec<Vec<V2>> {
         solar(&SOLAR_TORRES, [(-9.2, 13.4), (4.3, 13.4), (5.0, 17.9)]),
         solar(&SOLAR_TORRES, [(9.2, -14.0), (-2.4, -14.0), (-3.6, -18.4)]),
         vec![v2(-150.2, -27.6), v2(-156.0, -26.0), v2(-157.6, -6.6), v2(-152.6, -4.0)],
-        vec![v2(138.9, -126.2), v2(137.6, -120.4), v2(134.4, -113.2), v2(127.2, -112.0)],
+        // Frente al kiosco grande, entre él y donde se parquea: los puntos van en el marco del kiosco.
+        [
+            (-9.0, -8.0),
+            (-9.7, -5.7),
+            (-11.1, -3.7),
+            (-11.5, -1.8),
+            (-12.1, 0.0),
+            (-13.2, 1.6),
+            (-13.8, 3.1),
+            (-14.1, 4.5),
+            (-12.6, 6.0),
+            (-10.1, 7.5),
+            (-10.1, 8.9),
+            (-10.5, 10.2),
+        ]
+        .map(|(x, z)| PABELLON + v2(x, z).y(0.0).gira_y(PABELLON_GIRO).xz())
+        .to_vec(),
     ]
 }
 
@@ -253,6 +318,11 @@ mod pruebas {
     fn el_muro_cierra_todo_menos_la_entrada() {
         let v = muro();
         let largo: f32 = (0..CONTORNO.len()).filter(|i| *i != HUECO).map(|i| (CONTORNO[(i + 1) % CONTORNO.len()] - CONTORNO[i]).len()).sum();
+        // La pared llega a los dos pilares del portón, y por el hueco no pasa nada más que el portón.
+        let (_, c, m) = SALIDA;
+        let cerca: Vec<f32> = v.iter().flat_map(|o| &o.m.v).filter(|v| v.m[0] == Mat::Bloque as u8).map(|v| (v2(v.p[0], v.p[2]) - c).len()).collect();
+        let d = cerca.iter().copied().fold(1e6f32, f32::min);
+        assert!((m..m + 0.5).contains(&d), "la pared empieza a {d} del centro del portón");
         let (mut vertices, mut hilos, mut alambre) = (0, 0, 0.0f32);
         for o in &v {
             vertices += o.m.v.len();

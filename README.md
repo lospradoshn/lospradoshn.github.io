@@ -2,7 +2,7 @@
 
 Página pública de Residencial Los Prados (El Progreso, Yoro, Honduras), para `lospradoshn.com`. Muestra una maqueta 3D que lleva la hora y el clima de este momento en El Progreso.
 
-Todo está hecho en Rust: la maqueta, la tipografía de los títulos, los sonidos y el programa que arma la página. No hay fotos, modelos ni fuentes descargadas. El sitio completo pesa unos 400 KB comprimido.
+Todo está hecho en Rust: la maqueta, la tipografía de los títulos, los sonidos y el programa que arma la página. No hay fotos, modelos ni fuentes descargadas. El sitio completo pesa unos 500 KB comprimido.
 
 **Estado:** borrador en revisión. No se publica hasta que la administración lo indique.
 
@@ -43,8 +43,10 @@ Para enseñar una vista exacta sirve la dirección: `/?hora=18.1&clima=1&toma=4`
 | Calles, muro, parques, lotes y árboles grandes | `mundo/src/trazado.rs` |
 | Kioscos, juegos, bancas y lo que hay en cada parque | `mundo/src/parque.rs` |
 | Pórtico, caseta, portones, trancas y jardineras | `mundo/src/portico.rs` |
-| Muro con su cerca, muritos, malla, cadenas y cables | `mundo/src/lindero.rs` |
+| Muro con su cerca, salida secundaria, muritos, malla, cadenas y cables | `mundo/src/lindero.rs` |
 | Letreros (visitas, alto, 20 km/h) | `mundo/src/letreros.rs` |
+| Texto del aviso «Antes de construir» de la primera jardinera | `web/src/aviso.rs` |
+| Árboles, hojas secas y bombillos del árbol grande | `mundo/src/arboles.rs` |
 | Casas | `mundo/src/casas.rs` |
 | Por dónde van los vehículos y el paseo | `mundo/src/vida.rs` |
 | Praditos | `mundo/src/praditos.rs` |
@@ -56,7 +58,7 @@ Para enseñar una vista exacta sirve la dirección: `/?hora=18.1&clima=1&toma=4`
 
 Las calles, el muro y los parques siguen lo que ya muestran los mapas públicos, con un par de metros de error. Las áreas comunes se modelaron como son. **Las casas, los vehículos y los jardines son inventados.** No van números de lote, letras de bloque, nombres, teléfonos, cuentas, cámaras ni horarios de vigilancia.
 
-El muro se dibuja parejo en todo el contorno. La maqueta es para conocer el lugar, no un plano de seguridad.
+El muro se dibuja parejo en todo el contorno, con sus dos puertas: el pórtico y la salida secundaria. La maqueta es para conocer el lugar, no un plano de seguridad.
 
 Una prueba (`guardia_de_privacidad`) revisa los textos de la página y detiene la construcción si aparece alguno de esos datos. Si falla, se corrige el texto; no se afloja la prueba.
 
@@ -68,7 +70,9 @@ El sitio no usa cookies ni guarda datos de quien lo visita.
 cargo test
 ```
 
-Revisan, entre otras cosas, que ninguna casa invada la calle ni toque el muro, que haya lotes contra el muro por los cuatro lados, que los vehículos pasen por su carril (y no por la caseta) a menos de 20 km/h y con la tranca arriba, que la cola de Praditos no le atraviese la cabeza y que el sol salga a la hora correcta.
+Revisan, entre otras cosas, que ninguna casa invada la calle ni toque el muro, que haya lotes contra el muro por los cuatro lados, que cada calle se una a la otra en una sola línea, que las rampas sigan el bordillo, que los vehículos pasen por su carril (y no por la caseta) a menos de 20 km/h y con la tranca arriba, que la cola de Praditos no le atraviese la cabeza y que el sol salga a la hora correcta.
+
+Hay dos cuentas que se repiten en Rust y en los sombreadores, y deben cambiarse juntas: la altura del suelo (`trazado::altura` y `cesped.glsl`) y la distancia a la orilla de la calle (`trazado::dist_orilla` y `mapa.frag`).
 
 ## Publicar
 

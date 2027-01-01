@@ -6,6 +6,7 @@ flat in uvec4 vM;
 flat in vec3 vT;
 uniform sampler2D uRotulo;
 uniform sampler2D uLetreros;
+uniform sampler2D uAviso;
 out vec4 o;
 
 void main() {
@@ -60,6 +61,7 @@ void main() {
     c *= .52 + .86 * s;
     c = mix(c, c * vec3(.86, 1.02, .78), smoothstep(.55, .75, g.g) * .4);
     N = relieve(N, vP, s * .10);
+    emite = c * bombillos(vP) * .55;
   } else if (m == 7u) {                // metal pintado
     c *= vT;
     f0 = .06; refl = .8;
@@ -71,12 +73,9 @@ void main() {
     c *= (.86 + .24 * h12(floor(t))) * (1. - .30 * junta);
     // Escurrimientos de lluvia desde el remate.
     c *= 1. - .26 * smoothstep(.46, .78, ru(vec2(uv.x * .31, uv.y * .021)).b);
-  } else if (m == 20u) {               // ladrillo
-    vec2 t = vec2(uv.x / .24, uv.y / .078);
-    t.x += mod(floor(t.y), 2.) * .5;
-    vec2 f = abs(fract(t) - .5) * vec2(.24, .078), w = vec2(.12, .039) - f;
-    float junta = smoothstep(max(.006, px), 0., min(w.x, w.y)) * min(1., .012 / px);
-    c = mix(c * (.80 + .36 * h12(floor(t))), vec3(.33, .30, .26), junta * .55);
+  } else if (m == 20u) {               // aviso a los vecinos: tinta gris sobre tablero claro
+    float a = texture(uAviso, uv).r;
+    c = mix(c, vec3(.040, .042, .050), smoothstep(.12, .72, a));
   } else if (m == 16u) {               // letrero: fondo de la pieza y letras de la textura
     float a = texture(uLetreros, uv).r, w = max(fwidth(a) * .9, .05);
     c = mix(c, luz > .5 ? vec3(.86) : vec3(.020, .026, .034), smoothstep(.5 - w, .5 + w, a));

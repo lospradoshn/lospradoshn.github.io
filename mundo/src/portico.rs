@@ -4,7 +4,6 @@
 //! Cada carril tiene un portón de dos hojas: la que va junto a la caseta queda cerrada y por la otra mitad se pasa.
 
 use crate::casas::Copia;
-use crate::letreros;
 use crate::lindero::Piezas;
 use crate::malla::*;
 use crate::mates::*;
@@ -283,6 +282,10 @@ fn ovalo(a: V2, b: V2, w: f32) -> Vec<V2> {
     c
 }
 
+/// Ancho del aviso a los vecinos, y su ancho entre su alto.
+pub const AVISO_ANCHO: f32 = 2.2;
+pub const AVISO_FORMA: f32 = 1.45;
+
 /// Jardineras de la avenida: bordillo y césped. En la primera, el aviso a los vecinos.
 pub fn jardineras() -> Piezas {
     let mut o = Piezas::new();
@@ -294,13 +297,13 @@ pub fn jardineras() -> Piezas {
     let c = a.lerp(b, 0.42);
     o.en(M4::coloca(c.y(0.18), PORTICO_GIRO, 1.0), |o| {
         let tubo = pinta(0x8f9698, 0.45, Mat::Metal);
-        for x in [-0.92f32, 0.92] {
-            o.m.cilindro(v3(x, 0.0, 0.0), v3(x, 2.98, 0.0), 0.035, 0.035, 8, tubo);
+        let (w, h, y) = (AVISO_ANCHO * 0.5, AVISO_ANCHO / AVISO_FORMA, 1.42f32);
+        for x in [-w + 0.05, w - 0.05] {
+            o.m.caja_caras(v3(x - 0.03, 0.0, -0.05), v3(x + 0.03, y + h - 0.03, 0.0), tubo, 0b110111);
         }
-        let (w, h) = (0.92f32, 1.32f32);
-        // Cara con letras hacia la entrada; el reverso, oscuro.
-        letrero(&mut o.m, v3(-w, 1.6, 0.045), 2.0 * w, h, letreros::AVISO, pinta(0xe7e6df, 0.6, Mat::Letrero));
-        o.m.caja_caras(v3(-w, 1.6, 0.0), v3(w, 1.6 + h, 0.04), pinta(0x23282d, 0.7, Mat::Mate), 0b101111);
+        // Cara con letras hacia la entrada; el reverso, liso.
+        letrero(&mut o.m, v3(-w, y, 0.025), 2.0 * w, h, [0.0, 0.0, 1.0, 1.0], pinta(0xe3e4e2, 0.55, Mat::Aviso));
+        o.m.caja_caras(v3(-w, y, 0.0), v3(w, y + h, 0.02), pinta(0xb9bcbc, 0.6, Mat::Mate), 0b101111);
     });
     o
 }
@@ -334,12 +337,12 @@ pub fn setos(verdes: &mut Vec<Copia>, flores: &mut Vec<Copia>, az: &mut Azar) {
     }
 }
 
-/// Palmeras chicas de las jardineras largas.
+/// Palmeras chicas de las jardineras largas: un grupito en la punta del sur de cada una.
 pub fn palmeras() -> Vec<Copia> {
     let mut az = Azar::new(6);
     JARDINERAS_AVENIDA[1..3]
         .iter()
-        .flat_map(|(a, b, _)| [0.04f32, 0.50, 0.95].map(|t| a.lerp(*b, t)))
+        .flat_map(|(a, b, _)| [0.03f32, 0.13, 0.25, 0.78].map(|t| a.lerp(*b, t)))
         .map(|p| Copia { p: p.y(0.14), giro: az.en(0.0, TAU), tam: az.en(0.42, 0.52), tinte: [1.0; 3], orden: 0.0 })
         .collect()
 }

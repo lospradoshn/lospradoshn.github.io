@@ -8,7 +8,8 @@
 use crate::mates::*;
 use std::sync::LazyLock;
 
-/// Ancho de la franja verde y de la acera, medidos desde el borde de la calle.
+/// Desde el borde de la calle: hasta dónde llegan el bordillo, la franja verde y la acera.
+pub const BORDILLO: f32 = 0.26;
 pub const FRANJA: f32 = 1.05;
 pub const ACERA: f32 = 2.35;
 
@@ -23,34 +24,105 @@ pub struct Tramo {
     pub b: V2,
     /// Mitad del ancho de la calzada.
     pub m: f32,
+    /// Orden de paso en los cruces: la de número menor sigue de largo y la otra empieza en su orilla.
+    pub rango: f32,
+    /// Termina en `b` con un corte recto, sin esquina redonda ni acera alrededor.
+    pub corte: bool,
 }
 
-const fn t(ax: f32, az: f32, bx: f32, bz: f32, m: f32) -> Tramo {
-    Tramo { a: v2(ax, az), b: v2(bx, bz), m }
+impl Tramo {
+    pub fn largo(&self) -> f32 {
+        (self.b - self.a).len()
+    }
+    pub fn u(&self) -> V2 {
+        (self.b - self.a).norm()
+    }
+    /// Distancia al borde de la calzada: negativa adentro.
+    pub fn dist(&self, p: V2) -> f32 {
+        let pasa = (p - self.b).dot(self.u());
+        if self.corte && pasa > 0.0 { pasa.max((p - self.b).cruz(self.u()).abs() - self.m) } else { dist_seg(p, self.a, self.b) - self.m }
+    }
+}
+
+const fn t(ax: f32, az: f32, bx: f32, bz: f32, m: f32, rango: f32) -> Tramo {
+    Tramo { a: v2(ax, az), b: v2(bx, bz), m, rango, corte: false }
 }
 
 /// Calles interiores. Donde una calle llega a otra termina antes del eje, para que la acera de enfrente quede recta.
 /// Las tres primeras son la avenida: mitad norte, mitad sur (con jardineras al centro) y entrada.
 pub const CALLES: [Tramo; 18] = [
-    t(-9.4, -165.8, 0.3, 36.0, 6.0),
-    t(0.3, 36.0, 5.5, 146.0, 7.2),
-    t(5.5, 146.0, 8.6, 211.0, 8.2),
-    t(-123.4, -208.3, -161.2, 140.5, 3.6), // oeste
-    t(-123.4, -208.3, 131.6, -122.8, 3.6), // norte
-    t(-124.2, -166.0, -8.6, -92.0, 3.6),
-    t(-130.2, -108.6, -5.8, -29.2, 3.6),
-    t(-136.5, -49.4, -2.7, 34.7, 3.6),
-    t(-142.8, 8.6, 0.3, 97.7, 3.6),
-    t(-149.0, 65.6, -40.7, 134.2, 3.6),
-    t(-154.4, 119.3, 1.8, 139.7, 3.6), // sur, lado oeste
-    t(-2.7, -89.8, 180.1, 26.8, 3.6),
-    t(0.3, -24.8, 158.3, 74.2, 3.6),
-    t(3.2, 36.8, 139.8, 125.4, 3.6),
-    t(8.5, 135.6, 128.5, 169.5, 3.6),  // sur, lado este
-    t(180.1, 26.8, 128.5, 169.5, 3.6), // este
-    t(41.9, -148.5, 46.3, -62.8, 3.6),
-    t(96.7, -130.4, 101.4, -27.8, 3.6), // junto al parque
+    t(-9.4, -165.8, 0.3, 36.0, 6.0, 0.0),
+    t(0.3, 36.0, 5.5, 146.0, 7.2, 0.0),
+    t(5.5, 146.0, 8.6, 211.0, 8.2, 0.0),
+    Tramo { corte: true, ..t(-123.4, -208.3, -162.2, 149.77, 3.6, 1.0) }, // oeste: llega hasta la salida secundaria
+    Tramo { corte: true, ..t(-123.4, -208.3, 131.6, -122.8, 3.6, 1.0) },  // norte: se corta frente al kiosco grande
+    t(-124.2, -166.0, -8.6, -92.0, 3.6, 2.0),
+    t(-130.2, -108.6, -5.8, -29.2, 3.6, 2.0),
+    t(-136.5, -49.4, -2.7, 34.7, 3.6, 2.0),
+    t(-142.8, 8.6, 0.3, 97.7, 3.6, 2.0),
+    t(-149.0, 65.6, -40.7, 134.2, 3.6, 2.0),
+    t(-154.4, 119.3, 1.8, 139.7, 3.6, 1.5), // sur, lado oeste
+    t(-2.7, -89.8, 180.1, 26.8, 3.6, 1.0),
+    t(0.3, -24.8, 158.3, 74.2, 3.6, 2.0),
+    t(3.2, 36.8, 139.8, 125.4, 3.6, 2.0),
+    t(8.5, 135.6, 128.5, 169.5, 3.6, 1.0),  // sur, lado este
+    t(180.1, 26.8, 128.5, 169.5, 3.6, 1.0), // este
+    t(41.9, -148.5, 46.3, -62.8, 3.6, 2.0),
+    t(96.7, -130.4, 101.4, -27.8, 3.6, 2.0), // junto al parque
 ];
+
+/// Redondel del árbol grande del este, en medio de la boca de la calle: centro y radio de la jardinera.
+pub const REDONDEL: (V2, f32) = (v2(136.4, 125.9), 3.3);
+/// Ahí la calle se ensancha para que los vehículos le den la vuelta: una franja de un punto al otro, con su medio ancho.
+pub const BOCA: (V2, V2, f32) = (REDONDEL.0, v2(134.2, 132.0), 6.8);
+
+/// Salida secundaria: en qué lado del contorno está, su centro y medio ancho. El portón va de bordillo a bordillo.
+pub const SALIDA: (usize, V2, f32) = (9, v2(-162.07, 148.57), 3.72);
+/// Camino de tierra de la salida al bulevar.
+pub const TERRACERIA: [(V2, V2, f32); 3] =
+    [(v2(-162.3, 150.5), v2(-165.6, 162.0), 4.4), (v2(-165.6, 162.0), v2(-175.0, 173.5), 3.6), (v2(-175.0, 173.5), v2(-186.0, 184.0), 3.8)];
+
+/// Donde el concreto de una calle se junta con el de otra: una recta, con su normal hacia la calle que llega.
+#[derive(Clone, Copy, Debug)]
+pub struct Encuentro {
+    pub p: V2,
+    pub n: V2,
+    /// Las dos calles son una sola que dobla: la recta parte la esquina en dos.
+    pub curva: bool,
+}
+
+/// Suelo de grava, en manchas redondas: centro, radio y cuánto tarda en perderse. La primera es la del árbol grande;
+/// las otras, donde se parquea frente al kiosco grande.
+pub const GRAVA: [(V2, f32, f32); 4] = [(ARBOL, 16.0, 9.0), (v2(134.9, -123.2), 3.9, 1.5), (v2(134.4, -119.8), 4.1, 1.6), (v2(137.1, -120.3), 3.6, 1.6)];
+
+/// Con qué se encuentra la punta 0 (`a`) o 1 (`b`) de una calle: la orilla de la que sigue de largo, o la línea que
+/// parte una curva.
+pub fn encuentro(i: usize, punta: usize) -> Option<Encuentro> {
+    let s = &CALLES[i];
+    let (e, otro) = if punta == 0 { (s.a, s.b) } else { (s.b, s.a) };
+    let j = (0..CALLES.len())
+        .filter(|j| *j != i && CALLES[*j].rango <= s.rango && dist_seg(e, CALLES[*j].a, CALLES[*j].b) - CALLES[*j].m < 2.6)
+        // Primero la más importante; entre dos mitades de la avenida, la que queda de frente.
+        .min_by(|a, b| {
+            let de_lado = |o: &Tramo| (-(e - o.a).dot(o.u())).max((e - o.b).dot(o.u())).max(0.0);
+            let (a, b) = (&CALLES[*a], &CALLES[*b]);
+            a.rango.total_cmp(&b.rango).then(de_lado(a).total_cmp(&de_lado(b))).then(a.dist(e).total_cmp(&b.dist(e)))
+        })?;
+    let o = &CALLES[j];
+    if o.rango < s.rango {
+        let n = o.u().perp();
+        let n = if (otro - o.a).dot(n) < 0.0 { -n } else { n };
+        return Some(Encuentro { p: o.a + n * o.m, n, curva: false });
+    }
+    // Misma importancia: una curva, si de verdad dobla.
+    let (c, f) = if (o.a - e).len() < (o.b - e).len() { (o.a, o.b) } else { (o.b, o.a) };
+    let d = (otro - e).norm() + (f - c).norm();
+    if (c - e).len() > 1.0 || d.len() < 0.35 {
+        return None;
+    }
+    let n = d.norm().perp();
+    Some(Encuentro { p: e, n: if (otro - e).dot(n) < 0.0 { -n } else { n }, curva: true })
+}
 
 /// Centro de la avenida a la altura `z`.
 pub fn avenida(z: f32) -> V2 {
@@ -59,17 +131,17 @@ pub fn avenida(z: f32) -> V2 {
 
 /// Bulevar y carretera que pasan por fuera.
 pub const VIAS: [Tramo; 11] = [
-    t(-424.0, 97.0, -289.0, 166.0, 11.0),
-    t(-289.0, 166.0, -186.0, 194.0, 11.0),
-    t(-186.0, 194.0, -84.0, 203.5, 11.0),
-    t(-84.0, 203.5, 8.0, 210.0, 11.0),
-    t(8.0, 210.0, 84.0, 232.0, 11.0),
-    t(84.0, 232.0, 172.0, 266.0, 11.0),
-    t(172.0, 266.0, 262.0, 302.0, 11.0),
-    t(296.0, -330.0, 313.0, -220.0, 5.2),
-    t(313.0, -220.0, 338.0, 20.0, 5.2),
-    t(338.0, 20.0, 331.0, 128.0, 5.2),
-    t(331.0, 128.0, 226.0, 372.0, 5.2),
+    t(-424.0, 97.0, -289.0, 166.0, 11.0, 0.0),
+    t(-289.0, 166.0, -186.0, 194.0, 11.0, 0.0),
+    t(-186.0, 194.0, -84.0, 203.5, 11.0, 0.0),
+    t(-84.0, 203.5, 8.0, 210.0, 11.0, 0.0),
+    t(8.0, 210.0, 84.0, 232.0, 11.0, 0.0),
+    t(84.0, 232.0, 172.0, 266.0, 11.0, 0.0),
+    t(172.0, 266.0, 262.0, 302.0, 11.0, 0.0),
+    t(296.0, -330.0, 313.0, -220.0, 5.2, 0.0),
+    t(313.0, -220.0, 338.0, 20.0, 5.2, 0.0),
+    t(338.0, 20.0, 331.0, 128.0, 5.2, 0.0),
+    t(331.0, 128.0, 226.0, 372.0, 5.2, 0.0),
 ];
 
 /// Por donde va el muro perimetral, en el sentido del reloj visto desde arriba: el interior queda a la derecha.
@@ -95,8 +167,8 @@ pub const ANTESALA: (V2, V2) = (v2(8.0, 182.0), v2(27.0, 17.0));
 // ---------------------------------------------------------------- parque principal
 
 pub const ARBOL: V2 = v2(190.0, -11.0);
-pub const PLAZOLETA: V2 = v2(206.5, -27.5);
-pub const PLAZOLETA_R: f32 = 4.6;
+pub const PLAZA: V2 = v2(206.5, -27.5);
+pub const PLAZA_R: f32 = 4.6;
 /// Sendero redondo alrededor de los juegos.
 pub const CIRCULO: V2 = v2(188.2, -71.5);
 pub const CIRCULO_R: f32 = 16.0;
@@ -109,10 +181,54 @@ pub const PABELLON_GIRO: f32 = -0.3247;
 pub const PABELLON_M: V2 = v2(7.5, 4.3);
 pub const BANO: (V2, V2) = (v2(8.0, -8.2), v2(2.7, 2.25));
 pub const JARDINERA: V2 = v2(240.0, -103.0);
-/// Radio y altura de cada grada del anfiteatro, del más bajo al más alto.
-pub const GRADAS: [(f32, f32); 3] = [(8.2, 0.42), (9.7, 0.84), (11.2, 1.26)];
-/// Media abertura de las gradas, en radianes, alrededor de la dirección plazoleta → árbol.
-pub const GRADAS_ABRE: f32 = 1.05;
+/// Una grada de la plaza: radio de su frente al centro, cuánto se abre hacia las puntas, media abertura en radianes y
+/// altura del asiento.
+pub struct Grada {
+    pub r: f32,
+    pub abre: f32,
+    pub ang: f32,
+    pub h: f32,
+}
+/// De la más baja a la más alta. Al centro cada una empieza donde termina la de abajo; hacia las puntas se separan, y
+/// entre una y otra queda césped a la altura del asiento: la zona es una colina y ahí también se sientan.
+pub const GRADAS: [Grada; 3] =
+    [Grada { r: 8.2, abre: 0.0, ang: 0.74, h: 0.40 }, Grada { r: 9.15, abre: 1.7, ang: 0.95, h: 0.78 }, Grada { r: 10.1, abre: 4.0, ang: 1.10, h: 1.16 }];
+/// Fondo de cada grada.
+pub const HUELLA: f32 = 0.95;
+/// Cuánto baja el suelo detrás de la última.
+const ESPALDA: f32 = 0.30;
+
+impl Grada {
+    /// Radio del frente a cierto ángulo del eje.
+    pub fn frente(&self, ang: f32) -> f32 {
+        self.r + self.abre * (ang / 1.3).powi(2)
+    }
+}
+
+/// Un punto visto desde la plaza: distancia al centro y ángulo, con signo, respecto al árbol grande.
+pub fn en_gradas(p: V2) -> (f32, f32) {
+    let (q, e) = (p - PLAZA, eje_gradas());
+    (q.len(), e.cruz(q).atan2(q.dot(e)))
+}
+
+/// Del ángulo y el radio al mundo.
+pub fn de_gradas(r: f32, ang: f32) -> V2 {
+    PLAZA + eje_gradas().gira(ang) * r
+}
+
+/// Altura del asiento si el punto cae en las gradas, en el concreto o en el césped que queda entre una y otra.
+pub fn asiento(p: V2) -> Option<f32> {
+    let (r, a) = en_gradas(p);
+    let a = a.abs();
+    let i = (0..3).rev().find(|i| a < GRADAS[*i].ang && r >= GRADAS[*i].frente(a))?;
+    let g = &GRADAS[i];
+    if r < g.frente(a) + HUELLA {
+        return Some(g.h);
+    }
+    let arriba = GRADAS.get(i + 1)?;
+    // Hacia la punta, el césped se junta con la colina.
+    (r < arriba.frente(a)).then(|| mezcla(g.h - 0.04, altura(p), suave(g.ang - 0.16, g.ang, a)))
+}
 
 /// Zonas verdes del parque principal, hasta el muro por el norte y el este.
 pub const PARQUE: [V2; 16] = [
@@ -196,7 +312,7 @@ pub fn senderos() -> &'static [(V2, V2)] {
             vec![v2(109.2, -27.6), v2(122.0, -35.4), v2(137.0, -44.6), v2(152.0, -53.4), v2(164.5, -57.2), v2(174.0, -64.0)],
             // Del sendero redondo al kiosco grande.
             vec![v2(175.6, -81.4), v2(170.0, -89.0), v2(163.0, -96.5), v2(159.8, -105.0), v2(159.7, -113.9)],
-            // Del sendero redondo a la plazoleta, haciendo una S.
+            // Del sendero redondo a la plaza, haciendo una S.
             vec![v2(188.9, -55.6), v2(190.6, -48.8), v2(194.0, -42.6), v2(192.2, -36.4), v2(196.6, -31.8), v2(202.6, -30.2)],
             [(6.5, 21.2), (6.3, 15.0), (4.0, 8.4), (2.9, 2.2), (0.6, -4.4), (-4.0, -9.6), (-6.3, -14.6), (-6.5, -19.6)].map(|(x, y)| d.p(x, y)).to_vec(),
             [(6.5, 19.8), (6.1, 13.6), (3.4, 7.6), (3.5, 1.0), (3.1, -6.0), (-2.4, -11.2), (-6.0, -15.6), (-6.5, -20.4)].map(|(x, y)| g.p(x, y)).to_vec(),
@@ -225,14 +341,12 @@ pub const ARBOLES: [(V2, f32); 9] = [
     (v2(24.0, 104.0), 11.5),
     (v2(25.0, 153.6), 11.0),
     (v2(-33.5, 168.2), 12.5),
-    (v2(133.6, 127.6), 9.5),
+    (REDONDEL.0, 9.5),
     (v2(-164.6, -2.6), 11.5),
     (v2(-126.0, 181.5), 12.0),
     (v2(212.0, 118.0), 14.0),
     (v2(43.6, 158.8), 12.0),
 ];
-/// El de la esquina este crece en una isla redonda que se mete en la calle.
-pub const ISLA_ARBOL: (V2, f32) = (ARBOLES[4].0, 2.5);
 
 /// Pórtico de entrada: centro, giro y medias medidas.
 pub const PORTICO: V2 = v2(6.6, 167.8);
@@ -256,7 +370,59 @@ pub const ESQUINA: f32 = 6.5;
 
 /// Distancia al borde de la calzada interior más cercana: negativa dentro de la calle.
 pub fn dist_calle(p: V2) -> f32 {
-    calles().fold(1e6, |d, s| smin(d, dist_seg(p, s.a, s.b) - s.m, ESQUINA))
+    let d = calles().fold(1e6, |d, s| smin(d, s.dist(p), ESQUINA));
+    smin(d, dist_seg(p, BOCA.0, BOCA.1) - BOCA.2, ESQUINA)
+}
+
+/// La orilla de la calzada alrededor de un punto: solo toma en cuenta las calles que alcanzan a tocarla, para no
+/// recorrerlas todas en cada paso.
+pub struct Orilla {
+    cerca: Vec<Tramo>,
+    boca: bool,
+}
+
+impl Orilla {
+    /// Sirve hasta unos seis metros alrededor de `p`.
+    pub fn cerca(p: V2) -> Orilla {
+        let alcance = 8.0 + ESQUINA;
+        Orilla { cerca: calles().filter(|s| s.dist(p) < alcance).copied().collect(), boca: dist_seg(p, BOCA.0, BOCA.1) - BOCA.2 < alcance }
+    }
+    fn calzada(&self, p: V2) -> f32 {
+        let d = self.cerca.iter().fold(1e6, |d, s| smin(d, s.dist(p), ESQUINA));
+        if self.boca { smin(d, dist_seg(p, BOCA.0, BOCA.1) - BOCA.2, ESQUINA) } else { d }
+    }
+    /// Cuánto crece la distancia por metro. En las esquinas redondeadas crece más despacio.
+    fn crece(&self, p: V2) -> V2 {
+        let (e, d) = (0.05, |p: V2| self.calzada(p));
+        v2(d(p + v2(e, 0.0)) - d(p - v2(e, 0.0)), d(p + v2(0.0, e)) - d(p - v2(0.0, e))) / (2.0 * e)
+    }
+    /// Distancia a la orilla en metros reales, también en las esquinas. Con ésta se dibujan el bordillo, la franja verde
+    /// y la acera (`mapa.frag` hace la misma cuenta), así miden lo mismo en todas partes.
+    pub fn dist(&self, p: V2) -> f32 {
+        self.calzada(p) / self.crece(p).len().max(0.15)
+    }
+    /// Desde un punto de la orilla y su dirección hacia la acera, el punto que queda a `d` metros de la calzada.
+    pub fn desde(&self, (p, n): (V2, V2), d: f32) -> V2 {
+        (0..2).fold(p + n * d, |q, _| q + n * (d - self.dist(q)))
+    }
+    /// Recorre la orilla `largo` metros desde `p` (hacia atrás si es negativo). Mirando a la acera, avanza hacia la
+    /// derecha. Devuelve cada punto con la dirección en que queda la acera.
+    fn sigue(&self, p: V2, largo: f32, n: usize) -> Vec<(V2, V2)> {
+        let acomoda = |mut p: V2| {
+            let mut g = V2::default();
+            for _ in 0..3 {
+                g = self.crece(p);
+                p -= g.norm() * (self.calzada(p) / g.len().max(0.15));
+            }
+            (p, g.norm())
+        };
+        let mut v = vec![acomoda(p)];
+        for _ in 0..n {
+            let (p, s) = *v.last().unwrap();
+            v.push(acomoda(p + s.perp() * (largo / n as f32)));
+        }
+        v
+    }
 }
 
 pub fn dist_via(p: V2) -> f32 {
@@ -268,7 +434,7 @@ pub fn dist_sendero(p: V2) -> f32 {
     let mut d = senderos().iter().fold(1e6f32, |d, (a, b)| smin(d, dist_seg(p, *a, *b) - SENDERO_M, 1.6));
     d = smin(d, ((p - CIRCULO).len() - CIRCULO_R).abs() - 1.05, 1.6);
     d = smin(d, ((p - ANILLO.0).len() - ANILLO.1).abs() - 0.9, 1.6);
-    d = smin(d, (p - PLAZOLETA).len() - PLAZOLETA_R, 1.2);
+    d = smin(d, (p - PLAZA).len() - PLAZA_R, 1.2);
     d
 }
 
@@ -310,28 +476,44 @@ pub fn del_portico(p: V2) -> V2 {
     PORTICO + p.y(0.0).gira_y(PORTICO_GIRO).xz()
 }
 
-/// Dirección que mira de la plazoleta hacia el árbol.
+/// Dirección que mira de la plaza hacia el árbol.
 pub fn eje_gradas() -> V2 {
-    (ARBOL - PLAZOLETA).norm()
+    (ARBOL - PLAZA).norm()
 }
 
-/// Altura del suelo. Todo es plano, menos la loma del árbol grande.
+/// Altura del suelo. Casi todo es plano: sube la colina de las gradas y del árbol grande, y el césped del parque del
+/// norte sube hacia el muro. `cesped.glsl` hace la misma cuenta.
 pub fn altura(p: V2) -> f32 {
-    let q = p - PLAZOLETA;
-    let r = q.len();
+    colina(p).max(talud(p))
+}
+
+/// La colina: sube de la plaza al árbol en terrazas, una detrás de cada grada, y se pierde hacia los lados.
+fn colina(p: V2) -> f32 {
+    let (r, a) = en_gradas(p);
     if r > 46.0 {
         return 0.0;
     }
-    // Detrás de la última grada el terreno queda a su nivel y baja suave hacia todos lados.
-    let alto = GRADAS[2].1 - 0.04;
-    let e = eje_gradas();
-    let ang = (q.cruz(e)).atan2(q.dot(e)).abs();
-    let lados = 1.0 - suave(GRADAS_ABRE * 0.80, GRADAS_ABRE * 1.75, ang);
-    let frente = suave(GRADAS[2].0 + 0.2, GRADAS[2].0 + 1.1, r);
-    let costado = suave(6.5, 16.0, r) * (1.0 - suave(GRADAS_ABRE * 0.98, GRADAS_ABRE * 1.06, ang)) * frente
-        + suave(6.5, 15.0, r) * suave(GRADAS_ABRE * 0.98, GRADAS_ABRE * 1.12, ang);
-    let lejos = 1.0 - suave(11.0, 27.0, (p - (ARBOL - e * 4.0)).len());
-    alto * lados * costado.min(1.0) * lejos
+    let a = a.abs();
+    let [f0, f1, f2] = [0, 1, 2].map(|i: usize| GRADAS[i].frente(a.min(1.6)));
+    let [h0, h1, h2] = [GRADAS[0].h - 0.07, GRADAS[1].h - 0.07, GRADAS[2].h - ESPALDA];
+    let h = h0 * suave(f0 + 0.1, f1 - 0.1, r)
+        + (h1 - h0) * suave(f1 + 0.3, f2 - 0.1, r)
+        + (h2 - h1) * suave(f2 + 0.3, f2 + HUELLA + 0.2, r)
+        + 0.24 * suave(f2 + 1.6, 22.0, r);
+    let lados = 1.0 - suave(1.12, 2.1, a);
+    let lejos = (1.0 - suave(11.0, 27.0, (p - (ARBOL - eje_gradas() * 4.0)).len())).max(1.0 - suave(14.0, 24.0, r));
+    h * lados * lejos
+}
+
+/// El césped del parque del norte, entre la acera y el muro.
+fn talud(p: V2) -> f32 {
+    if p.x < -148.0 || p.x > -54.0 || p.y > -180.0 {
+        return 0.0;
+    }
+    let s = &CALLES[4];
+    let d = (p - s.a).cruz(s.u()) - s.m - ACERA;
+    // Del otro lado del muro vuelve a bajar.
+    0.85 * suave(0.6, 9.0, d) * (1.0 - suave(11.5, 15.5, d)) * suave(-147.0, -128.0, p.x) * (1.0 - suave(-70.0, -56.0, p.x))
 }
 
 // ---------------------------------------------------------------- parcelas
@@ -440,17 +622,28 @@ pub fn postes() -> Vec<Poste> {
         for (j, lado) in lados.iter().enumerate() {
             let n = u.perp() * *lado;
             let paso = largo / (largo / 31.0).round().max(1.0);
-            let mut t = paso * (0.5 + 0.25 * j as f32);
+            // Las calles que no llegan a otra llevan el último poste en la punta: junto al corte, o poco antes del portón.
+            let mut t = match (i, j) {
+                (3, _) => (largo - 10.5).rem_euclid(paso),
+                (4, _) => (largo - 0.45).rem_euclid(paso),
+                // Del lado este de la avenida, el último queda en la esquina del parque.
+                (1, 0) => 91.5f32.rem_euclid(paso),
+                _ => paso * (0.5 + 0.25 * j as f32),
+            };
             while t < largo {
                 let p = s.a + u * t + n * (s.m + 0.65);
                 let d = dist_calle(p);
-                if d > 0.35 && d < 1.1 && v.iter().all(|o| (o.p - p).len() > 17.0) && (p - PORTICO).len() > 16.0 && (p - ISLA_ARBOL.0).len() > 5.0 {
+                if d > 0.35 && d < 1.1 && v.iter().all(|o| (o.p - p).len() > 17.0) && (p - PORTICO).len() > 16.0 && (p - REDONDEL.0).len() > 9.0 {
                     v.push(Poste { p, hacia: -n, linea: if i < 2 { j } else { i } });
                 }
                 t += paso;
             }
         }
     }
+    // El de la esquina del redondel, del otro lado de la calle que llega.
+    let s = &CALLES[13];
+    let n = -s.u().perp();
+    v.push(Poste { p: s.a + s.u() * 146.0 + n * (s.m + 0.65), hacia: -n, linea: CALLES.len() });
     v
 }
 
@@ -486,32 +679,52 @@ pub fn altos() -> Vec<(V2, V2)> {
     v
 }
 
-/// Rampas de acera (las azules de las esquinas): lugar y hacia dónde queda la calzada.
-pub fn rampas() -> Vec<(V2, V2)> {
-    let todas: Vec<&Tramo> = calles().collect();
-    let mut v: Vec<(V2, V2)> = Vec::new();
-    for (i, s) in todas.iter().enumerate() {
-        if i == 2 {
-            continue;
-        }
-        let u = (s.b - s.a).norm();
-        for (extremo, hacia) in [(s.a, u), (s.b, -u)] {
-            if !todas.iter().enumerate().any(|(j, o)| j != i && dist_seg(extremo, o.a, o.b) < 9.0) {
-                continue;
-            }
+/// Medio ancho de una rampa de acera y cuánto se pinta de amarillo el bordillo a cada lado.
+pub const RAMPA_M: f32 = 0.75;
+pub const RAMPA_LADO: f32 = 1.0;
+
+/// Rampas de acera: dos en cada esquina, una por cada calle que se cruza. Cada una es un pedazo de la orilla de la
+/// calzada, punto por punto, con la dirección en que queda la acera. La rampa azul va al centro del pedazo.
+pub fn rampas() -> Vec<Vec<(V2, V2)>> {
+    let mut v: Vec<Vec<(V2, V2)>> = Vec::new();
+    let mut puntas: Vec<V2> = Vec::new();
+    for (i, s) in CALLES.iter().enumerate().skip(3) {
+        for punta in 0..2 {
+            // En las curvas no hay cruce de peatones.
+            let Some(Encuentro { p: c, n, .. }) = encuentro(i, punta).filter(|e| !e.curva) else { continue };
+            let u = if punta == 0 { s.u() } else { -s.u() };
             for lado in [-1.0f32, 1.0] {
-                // Avanza desde el cruce hasta que la acera de este lado queda libre.
-                let n = u.perp() * lado;
-                for k in 8..60 {
-                    let p = extremo + hacia * (k as f32 * 0.5) + n * (s.m + FRANJA * 0.55);
-                    let d = dist_calle(p);
-                    if d > 0.42 && d < 0.75 {
-                        if v.iter().all(|(q, _)| (*q - p).len() > 4.0) {
-                            v.push((p, -n));
-                        }
-                        break;
-                    }
+                // De donde se cortan las dos orillas, hacia adentro de la manzana, hasta salir de la calzada.
+                let l = u.perp() * lado;
+                let e = s.a + l * s.m;
+                let cruce = e + u * ((c - e).dot(n) / u.dot(n));
+                let d = (n + l).norm();
+                let Some(p) = (0..120).map(|k| cruce + d * (k as f32 * 0.1)).find(|p| dist_calle(*p) > 0.0) else { continue };
+                if !dentro(p, &CONTORNO) || puntas.iter().any(|q| (*q - p).len() < 3.0) {
+                    continue;
                 }
+                puntas.push(p);
+                let o = Orilla::cerca(p);
+                for giro in [-1.0f32, 1.0] {
+                    let centro = o.sigue(p, 1.75 * giro, 6).last().unwrap().0;
+                    let ini = o.sigue(centro, -(RAMPA_M + RAMPA_LADO), 6).last().unwrap().0;
+                    v.push(o.sigue(ini, 2.0 * (RAMPA_M + RAMPA_LADO), 14));
+                }
+            }
+        }
+    }
+    v
+}
+
+/// Tapas redondas de registro al centro de las calles: lugar y rumbo de la calle.
+pub fn registros() -> Vec<(V2, V2)> {
+    let mut v: Vec<(V2, V2)> = vec![(CALLES[4].b - CALLES[4].u() * 3.1, CALLES[4].u())];
+    for s in &CALLES[3..] {
+        let n = (s.largo() / 75.0).round().max(1.0) as usize;
+        for k in 0..n {
+            let p = s.a.lerp(s.b, (k as f32 + 0.5) / n as f32);
+            if v.iter().all(|(q, _)| (*q - p).len() > 30.0) && (p - REDONDEL.0).len() > 12.0 {
+                v.push((p, s.u()));
             }
         }
     }
@@ -550,18 +763,18 @@ mod pruebas {
         println!("orilla: norte {norte}, oeste {oeste}, este {este}, sureste {sureste}, suroeste {suroeste}");
         assert!(norte >= 14, "norte {norte}");
         assert!(oeste >= 18, "oeste {oeste}");
-        assert!(este >= 7 && sureste >= 6 && suroeste >= 9, "{este} {sureste} {suroeste}");
+        assert!(este >= 7 && sureste >= 6 && suroeste >= 8, "{este} {sureste} {suroeste}");
         // Ninguna toca el muro, y todas dejan lugar para la casa.
         assert!(v.iter().all(|p| dist_poli(p.centro, &CONTORNO) < -6.5 && p.corto() > 0.64));
     }
 
     #[test]
     fn el_parque_queda_libre_y_los_senderos_dentro() {
-        for p in [ARBOL, PLAZOLETA, CIRCULO, KIOSCO, PABELLON, JARDINERA] {
+        for p in [ARBOL, PLAZA, CIRCULO, KIOSCO, PABELLON, JARDINERA] {
             assert!(en_parque(p), "{p:?}");
             assert!(dist_calle(p) > 8.0);
         }
-        assert!(dist_sendero(PLAZOLETA) < 0.0);
+        assert!(dist_sendero(PLAZA) < 0.0);
         assert!(dist_sendero(CIRCULO) > 5.0);
         assert!(dist_sendero(CIRCULO + v2(CIRCULO_R, 0.0)) < 0.0);
         // Los senderos van de la acera hacia adentro: no pisan la calle ni salen de los parques.
@@ -588,25 +801,66 @@ mod pruebas {
         for s in CALLES.iter().enumerate().filter(|(i, _)| *i != 2).map(|x| x.1) {
             for i in 0..=40 {
                 let p = s.a.lerp(s.b, i as f32 / 40.0);
-                assert!(dist_poli(p, &CONTORNO) < -s.m - 1.5, "la calle se acerca demasiado al muro en {p:?}");
+                let sale = (p - SALIDA.1).len() < 10.0;
+                assert!(sale || dist_poli(p, &CONTORNO) < -s.m - 1.5, "la calle se acerca demasiado al muro en {p:?}");
             }
         }
     }
 
     #[test]
-    fn la_loma_sube_hacia_el_arbol() {
+    fn la_colina_sube_hacia_el_arbol() {
         assert_eq!(altura(v2(0.0, 0.0)), 0.0);
-        assert!(altura(PLAZOLETA) < 0.05);
+        assert!(altura(PLAZA) < 0.05);
         let h = altura(ARBOL);
         assert!((0.9..1.4).contains(&h), "altura en el árbol: {h}");
         // Sin escalones fuera de las gradas.
         for i in 0..4000 {
             let p = ARBOL + v2((i % 80) as f32 - 40.0, (i / 80) as f32 * 1.6 - 40.0);
-            if ((p - PLAZOLETA).len() - 12.0).abs() < 3.5 {
+            if ((p - PLAZA).len() - 12.0).abs() < 4.5 {
                 continue;
             }
             assert!((altura(p) - altura(p + v2(0.2, 0.1))).abs() < 0.12, "{p:?}");
         }
+        // Detrás de la última grada el suelo queda un poco más abajo que el asiento.
+        let atras = altura(de_gradas(GRADAS[2].frente(0.0) + HUELLA + 0.3, 0.0));
+        assert!((0.2..0.4).contains(&(GRADAS[2].h - atras)), "{atras}");
+    }
+
+    /// Entre una grada y la otra se puede uno sentar: el césped queda a la altura del asiento, no en un hueco.
+    #[test]
+    fn entre_las_gradas_tambien_se_sienta() {
+        let mut anchos = Vec::new();
+        for i in 0..2 {
+            let (g, arriba) = (&GRADAS[i], &GRADAS[i + 1]);
+            assert!((arriba.frente(0.0) - g.frente(0.0) - HUELLA).abs() < 1e-3, "al centro se tocan");
+            for s in [-1.0f32, 1.0] {
+                let a = (g.ang - 0.18) * s;
+                let (r0, r1) = (g.frente(a.abs()) + HUELLA, arriba.frente(a.abs()));
+                anchos.push(r1 - r0);
+                let y = asiento(de_gradas((r0 + r1) * 0.5, a)).expect("debe ser parte de las gradas");
+                assert!((g.h - y) < 0.06 && g.h > y, "césped a {y}, asiento a {}", g.h);
+            }
+        }
+        assert!(anchos.iter().all(|a| *a > 0.28), "{anchos:?}");
+        // Las puntas no llegan al sendero que entra a la plaza.
+        for g in &GRADAS {
+            for s in [-1.0f32, 1.0] {
+                for d in [0.0, HUELLA] {
+                    let p = de_gradas(g.frente(g.ang) + d, g.ang * s);
+                    assert!(dist_sendero(p) > 0.3, "{p:?} a {}", dist_sendero(p));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn el_cesped_del_norte_sube_hacia_el_muro() {
+        let s = &CALLES[4];
+        let n = -s.u().perp();
+        let p = |d: f32| s.a + s.u() * 30.0 + n * (s.m + ACERA + d);
+        assert!(altura(p(0.2)) < 0.02 && altura(p(8.0)) > 0.6);
+        assert_eq!(altura(s.a + s.u() * 30.0), 0.0);
+        assert_eq!(altura(p(16.0)), 0.0);
     }
 
     #[test]
@@ -615,12 +869,88 @@ mod pruebas {
         println!("postes {} rampas {} altos {}", v.len(), rampas().len(), altos().len());
         assert!((40..=110).contains(&v.len()), "postes: {}", v.len());
         assert!(v.iter().all(|p| dist_calle(p.p) > 0.3));
-        assert!((20..=90).contains(&rampas().len()), "rampas: {}", rampas().len());
         assert!((12..=40).contains(&altos().len()));
         assert!(altos().iter().all(|(p, _)| dist_calle(*p) > 0.3));
-        // Cada rampa mira a la calzada.
-        for (p, d) in rampas() {
-            assert!(dist_calle(p + d) < 0.0 && dist_calle(p - d) > 1.0, "rampa al revés en {p:?}");
+        // Nada estorba alrededor del árbol del redondel.
+        assert!(v.iter().map(|p| p.p).chain(altos().iter().map(|a| a.0)).all(|p| (p - REDONDEL.0).len() > BOCA.2));
+    }
+
+    /// Las rampas siguen la orilla de la calzada, curva o recta, y miran a la acera.
+    #[test]
+    fn las_rampas_siguen_el_bordillo() {
+        let v = rampas();
+        assert!((60..=100).contains(&v.len()), "rampas: {}", v.len());
+        for r in &v {
+            let o = Orilla::cerca(r[0].0);
+            let largo: f32 = r.windows(2).map(|w| (w[1].0 - w[0].0).len()).sum();
+            assert!((largo - 2.0 * (RAMPA_M + RAMPA_LADO)).abs() < 0.12, "rampa de {largo} m");
+            for (p, n) in r {
+                assert!(o.dist(*p).abs() < 0.01 && dist_calle(*p).abs() < 0.01, "{p:?} a {} de la orilla", o.dist(*p));
+                // Lo pintado del bordillo tiene su mismo ancho, y queda del lado de la acera.
+                let q = o.desde((*p, *n), BORDILLO);
+                assert!((o.dist(q) - BORDILLO).abs() < 0.01 && (q - *p).dot(*n) > 0.24 && (q - *p).len() < 0.42, "{p:?} {q:?}");
+            }
+        }
+        // No se enciman.
+        for (i, a) in v.iter().enumerate() {
+            for b in &v[i + 1..] {
+                let (p, q) = (a[a.len() / 2].0, b[b.len() / 2].0);
+                assert!((p - q).len() > 2.0 * RAMPA_M + 0.5, "dos rampas juntas en {p:?}");
+            }
+        }
+    }
+
+    /// Cada calle que llega a otra termina en la orilla de ésta; las curvas parten la esquina por la mitad.
+    #[test]
+    fn los_cruces_tienen_una_sola_union() {
+        let (mut cruces, mut curvas) = (0, 0);
+        for (i, s) in CALLES.iter().enumerate() {
+            for punta in 0..2 {
+                let Some(e) = encuentro(i, punta) else { continue };
+                // La mitad de la calle queda del lado de la normal.
+                assert!((s.a.lerp(s.b, 0.5) - e.p).dot(e.n) > 5.0);
+                if e.curva {
+                    curvas += 1;
+                } else {
+                    cruces += 1;
+                    let u = if punta == 0 { s.u() } else { -s.u() };
+                    let eje = s.a + u * ((e.p - s.a).dot(e.n) / u.dot(e.n));
+                    assert!(CALLES.iter().any(|o| o.rango < s.rango && o.dist(eje).abs() < 0.9), "la calle {i} no llega a una orilla: {eje:?}");
+                }
+            }
+        }
+        assert_eq!((cruces, curvas), (22, 6));
+    }
+
+    /// El árbol queda en medio de la boca de la calle, con pavimento por los cuatro lados.
+    #[test]
+    fn se_le_da_la_vuelta_al_redondel() {
+        let (c, r) = REDONDEL;
+        for i in 0..72 {
+            let a = i as f32 / 72.0 * TAU;
+            let d = v2(a.cos(), a.sin());
+            let paso = (0..200).map(|k| k as f32 * 0.05).find(|k| dist_calle(c + d * (r + k)) > 0.0).unwrap_or(10.0);
+            assert!(paso > 2.6, "hacia {a:.2} solo quedan {paso} m");
+        }
+        assert_eq!(ARBOLES[4].0, c);
+    }
+
+    /// La salida secundaria cierra de bordillo a bordillo, y la calle llega recta hasta ella.
+    #[test]
+    fn la_salida_queda_al_final_de_la_calle() {
+        let (lado, c, m) = SALIDA;
+        let (a, b) = (CONTORNO[lado], CONTORNO[lado + 1]);
+        assert!(dist_seg(c, a, b) < 0.05 && (c - a).len() > m && (c - b).len() > m);
+        let u = (b - a).norm();
+        for s in [-1.0f32, 1.0] {
+            let d = dist_calle(c + u * (s * m));
+            assert!(d.abs() < 0.2, "el pilar queda a {d} del bordillo");
+            assert!(dist_calle(c + u * (s * (m - 0.5))) < -0.3);
+        }
+        // Las calles de corte recto no llevan acera en la punta.
+        for s in CALLES.iter().filter(|s| s.corte) {
+            assert!((s.dist(s.b + s.u() * 2.0) - 2.0).abs() < 1e-3);
+            assert!(s.dist(s.b - s.u() * 0.3) < -3.0);
         }
     }
 }

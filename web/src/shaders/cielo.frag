@@ -10,7 +10,7 @@ float nube(vec2 p) {
 }
 
 void main() {
-  vec3 d = normalize(vD);
+  vec3 d = normalize(vD), gx = dFdx(d), gy = dFdy(d);
   vec3 c = cieloBase(d);
   float m = max(dot(d, uAstro.xyz), 0.), cub = uCenit.w;
   float claro = 1. - smoothstep(.55, 1., cub);
@@ -65,10 +65,14 @@ void main() {
     float a = den * smoothstep(.015, .15, d.y) * mix(.92, 1., cub);
     c = mix(c, k, a);
 
-    float az = atan(d.z, d.x) / TAU, h = d.y;
+    // El banco se enrolla en todo el horizonte. Para que no quede costura donde el ángulo da la vuelta, el dibujo se
+    // repite un número entero de veces y el tamaño de cada punto se saca de la dirección, no del ángulo.
+    float az = atan(d.z, d.x) / TAU, h = d.y, r2 = dot(d.xz, d.xz) * TAU;
     vec2 q = vec2(az * 9. + uViento.w * .000012, h * 1.35);
-    float b = ru(q).b * .60 + ru(q * vec2(2.7, 2.1) + .2).b * .28 + ru(q * 6.1 + .6).b * .14;
-    float alto = .055 + .15 * ru(vec2(az * 3., .21)).b;
+    vec2 ax = vec2((d.x * gx.z - d.z * gx.x) / r2 * 9., gx.y * 1.35), ay = vec2((d.x * gy.z - d.z * gy.x) / r2 * 9., gy.y * 1.35);
+    const vec2 f1 = vec2(24. / 9., 2.1), f2 = vec2(55. / 9., 6.1);
+    float b = textureGrad(uRuido, q, ax, ay).b * .60 + textureGrad(uRuido, q * f1 + .2, ax * f1, ay * f1).b * .28 + textureGrad(uRuido, q * f2 + .6, ax * f2, ay * f2).b * .14;
+    float alto = .055 + .15 * textureGrad(uRuido, vec2(az * 3., .21), vec2(ax.x / 3., 0.), vec2(ay.x / 3., 0.)).b;
     float dn = smoothstep(.0, .075, b - .30 - h / alto * .30 + (cub - .35) * .16) * smoothstep(.004, .022, h);
     float arriba = sat((b - .42) * 2.6 + h / alto * .55);
     vec3 kb = mix(som, luz * 1.02, arriba * (.45 + .55 * sat(dot(normalize(d.xz), -normalize(uAstro.xz + .001)) * .5 + .6)));

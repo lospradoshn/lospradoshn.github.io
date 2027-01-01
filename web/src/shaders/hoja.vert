@@ -59,7 +59,7 @@ void main() {
   float dentro = 1. - max(aN.w, 0.) * .80, nl = dot(vN, L);
   float s = sombraV(P + V * .25) * bajoNube(P.xz);
   vDir = uLuzC.rgb * s;
-  vAmb = ambiente(vN) * dentro * .95 + lamparas(mapaB(P.xz).g * .55, P.y - 2., .7);
+  vAmb = ambiente(vN) * dentro * .95 + lamparas(mapaB(P.xz).g * .55, P.y - 2., .7) + bombillos(P) * .75 * (.4 + .6 * r.w);
   // Las hojas a contraluz se encienden en verde claro.
   vTras = vec3(1.35, 1.20, .45) * uLuzC.rgb * ((pow(sat(dot(-V, L) * .5 + .5), 5.) * .85 + .16 * sat(-nl)) * s * (.4 + .6 * dentro));
   vec3 q0 = vec3(0.), q1 = vec3(1.);

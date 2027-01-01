@@ -37,8 +37,8 @@ struct Tramo {
 fn tramos() -> Vec<Tramo> {
     let t = |id, lado, titulo, cuerpo: String| Tramo { id, lado, titulo, cuerpo };
     vec![
-        t("arbol", "izq", "El árbol del logo existe", "<p>Está en el parque. Las gradas curvas y la plazoleta redonda que aparecen en el logo de Los Prados también son reales.</p>".into()),
-        t("parque", "der", "El parque", "<p>Un sendero redondo rodea los juegos y llega a los dos kioscos y a la plazoleta. Hay columpios, bancas y una cancha de césped.</p>".into()),
+        t("arbol", "izq", "El árbol del logo existe", "<p>Está en el parque. Las gradas curvas y la plaza redonda que aparecen en el logo de Los Prados también son reales.</p>".into()),
+        t("parque", "der", "El parque", "<p>Un sendero redondo rodea los juegos y llega a los dos kioscos y a la plaza. Hay columpios, bancas y una cancha de césped.</p>".into()),
         t(
             "calles",
             "izq",

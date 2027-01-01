@@ -62,9 +62,15 @@ vec4 mapaB(vec2 p) {
   return (any(lessThan(uv, vec2(0.))) || any(greaterThan(uv, vec2(1.)))) ? vec4(99., 0., 99., 0.) : texture(uMapaB, uv);
 }
 
-// Luz de los postes: un charco cálido en el suelo que se apaga hacia arriba.
+// Luz de los postes: un charco claro en el suelo que se apaga hacia arriba. Las lámparas de la residencial son blancas.
 vec3 lamparas(float l, float alto, float nl) {
-  return vec3(1., .66, .34) * l * NOCHE * exp(-max(alto - 1.6, 0.) * .62) * nl * 1.15;
+  return vec3(1., .86, .66) * l * NOCHE * exp(-max(alto - 1.6, 0.) * .62) * nl * 1.15;
+}
+
+// Los bombillos colgados del árbol grande: de noche encienden el tronco y las hojas de abajo.
+vec3 bombillos(vec3 p) {
+  vec2 q = p.xz - GRANDE;
+  return vec3(1., .70, .36) * NOCHE * smoothstep(13., 3., length(q)) * smoothstep(12.5, 5.5, p.y) * smoothstep(-.5, 3.5, p.y);
 }
 
 float ggx(vec3 n, vec3 v, vec3 l, float rug, float f0) {

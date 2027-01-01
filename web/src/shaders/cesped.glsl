@@ -7,16 +7,29 @@ vec3 cesped(vec2 p, float seco) {
   return g * (.80 + .40 * c);
 }
 
-const vec2 PLAZA = vec2(206.5, -27.5), GRANDE = vec2(190., -11.);
 float entre(float a, float b, float x) { return smoothstep(a, b, x); }
-// La misma loma que `trazado::altura` en Rust.
+// Un punto visto desde la plaza: distancia y ángulo respecto al árbol grande.
+vec2 enGradas(vec2 p) {
+  vec2 q = p - PLAZA, e = normalize(GRANDE - PLAZA);
+  return vec2(length(q), abs(atan(e.x * q.y - e.y * q.x, dot(q, e))));
+}
+// Radio del frente de cada grada a cierto ángulo.
+vec3 frentes(float a) { a = a / 1.3; return vec3(8.2, 9.15, 10.1) + vec3(0., 1.7, 4.) * a * a; }
+// La misma altura que `trazado::altura` en Rust: la colina de las gradas y el talud del parque del norte.
 float altura(vec2 p) {
-  vec2 q = p - PLAZA;
-  float r = length(q);
-  if (r > 46.) return 0.;
-  vec2 e = normalize(GRANDE - PLAZA);
-  float g = abs(atan(q.x * e.y - q.y * e.x, dot(q, e)));
-  float frente = entre(11.4, 12.3, r);
-  float costado = entre(6.5, 16., r) * (1. - entre(1.029, 1.113, g)) * frente + entre(6.5, 15., r) * entre(1.029, 1.176, g);
-  return 1.22 * (1. - entre(.84, 1.8375, g)) * min(costado, 1.) * (1. - entre(11., 27., length(p - (GRANDE - e * 4.))));
+  float h = 0.;
+  vec2 g = enGradas(p);
+  if (g.x < 46.) {
+    vec3 f = frentes(min(g.y, 1.6));
+    float r = g.x;
+    h = .33 * entre(f.x + .1, f.y - .1, r) + .38 * entre(f.y + .3, f.z - .1, r) + .15 * entre(f.z + .3, f.z + 1.15, r) + .24 * entre(f.z + 1.6, 22., r);
+    float lejos = 1. - entre(11., 27., length(p - (GRANDE - normalize(GRANDE - PLAZA) * 4.)));
+    h *= (1. - entre(1.12, 2.1, g.y)) * max(lejos, 1. - entre(14., 24., r));
+  }
+  if (p.x > -148. && p.x < -54. && p.y < -180.) {
+    vec2 q = p - vec2(-123.4, -208.3), u = normalize(vec2(255., 85.5));
+    float d = q.x * u.y - q.y * u.x - 5.95;
+    h = max(h, .85 * entre(.6, 9., d) * (1. - entre(11.5, 15.5, d)) * entre(-147., -128., p.x) * (1. - entre(-70., -56., p.x)));
+  }
+  return h;
 }

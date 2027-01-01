@@ -1,6 +1,7 @@
 //! La maqueta en el navegador: arranque, eventos y ciclo de dibujo.
 
 mod app;
+mod aviso;
 mod clima;
 mod dom;
 mod escena;
@@ -118,6 +119,7 @@ fn lista(e: Escena, lienzo: HtmlCanvasElement) {
     let fijo = direccion(&mut a);
     APP.with(|x| x.replace(Some(a)));
     eventos();
+    llega_con_seccion();
     pide_clima();
     let mut n = 0;
     CICLO.with(|c| {
@@ -265,15 +267,34 @@ fn pide_clima() {
     luego(15 * 60_000, pide_clima);
 }
 
+/// Copia un texto. Sin conexión segura, como al probar el sitio por la red de la casa, el navegador no da el portapapeles
+/// de ahora: ahí se usa el de antes.
+async fn copia(s: String) -> bool {
+    let nav = ventana().navigator();
+    if js_sys::Reflect::get(&nav, &"clipboard".into()).is_ok_and(|v| !v.is_undefined()) {
+        return wasm_bindgen_futures::JsFuture::from(nav.clipboard().write_text(&s)).await.is_ok();
+    }
+    let Ok(t) = doc().create_element("textarea") else { return false };
+    let t: web_sys::HtmlTextAreaElement = t.unchecked_into();
+    t.set_value(&s);
+    for (k, v) in [("position", "fixed"), ("left", "0"), ("top", "0"), ("opacity", "0")] {
+        estilo(&t, k, v);
+    }
+    let _ = cuerpo().append_child(&t);
+    t.select();
+    let bien = doc().unchecked_into::<web_sys::HtmlDocument>().exec_command("copy").unwrap_or(false);
+    t.remove();
+    bien
+}
+
 fn copia_correo() {
     let b = id("copia");
     let b2 = b.clone();
     escucha(&b, "click", move |_: Event| {
         let correo = b2.dataset().get("correo").unwrap_or_default();
-        let p = ventana().navigator().clipboard().write_text(&correo);
         let b3 = b2.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let bien = wasm_bindgen_futures::JsFuture::from(p).await.is_ok();
+            let bien = copia(correo).await;
             texto(&b3, if bien { "Correo copiado" } else { "No se pudo copiar" });
             luego(2200, move || texto(&b3, "Copiar correo"));
         });
@@ -308,13 +329,53 @@ fn formulario() {
         if !id("interes").unchecked_into::<web_sys::HtmlFormElement>().report_validity() {
             return;
         }
-        let p = ventana().navigator().clipboard().write_text(&datos_de_interes());
         let c = c2.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let bien = wasm_bindgen_futures::JsFuture::from(p).await.is_ok();
+            let bien = copia(datos_de_interes()).await;
             let s = if bien { format!("Datos copiados. Péguelos en un correo para {c}.") } else { "No se pudo copiar. Use el botón de enviar por correo.".into() };
             texto(&id("interes-dice"), &s);
         });
+    });
+}
+
+/// Qué sección del recorrido nombra un enlace interno, como «#contacto».
+fn seccion(nombre: &str) -> Option<usize> {
+    let n = nombre.strip_prefix('#').filter(|n| !n.is_empty())?;
+    let l = doc().query_selector_all("section.tramo").ok()?;
+    (0..l.length()).find(|i| l.item(*i).is_some_and(|e| e.unchecked_into::<HtmlElement>().id() == n)).map(|i| i as usize)
+}
+
+/// Si la dirección ya trae una sección, la página termina de acomodarse en ella, salvo que la persona ya haya bajado.
+fn llega_con_seccion() {
+    let Some(i) = ventana().location().hash().ok().and_then(|h| seccion(&h)) else { return };
+    con(|a| {
+        let alto = ventana().inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(800.0) as f32;
+        if (ventana().scroll_y().unwrap_or(0.0) as f32 - a.parada(i)).abs() < alto * 0.5 {
+            a.ve_a(i);
+        }
+    });
+}
+
+/// Los enlaces a las secciones se detienen donde la losa y la cámara descansan, no donde empieza la sección.
+fn enlaces() {
+    escucha(&doc(), "click", |e: web_sys::MouseEvent| {
+        if e.default_prevented() || e.button() != 0 || e.ctrl_key() || e.meta_key() || e.shift_key() || e.alt_key() {
+            return;
+        }
+        let enlace = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).and_then(|t| t.closest("a[href^='#']").ok().flatten());
+        let Some(nombre) = enlace.and_then(|a| a.get_attribute("href")) else { return };
+        let Some(i) = seccion(&nombre) else { return };
+        e.prevent_default();
+        if let Ok(h) = ventana().history() {
+            let _ = h.push_state_with_url(&JsValue::NULL, "", Some(&nombre));
+        }
+        con(|a| a.ve_a(i));
+        // El teclado y el lector de pantalla siguen desde la sección.
+        let s = id(&nombre[1..]);
+        s.set_tab_index(-1);
+        let op = web_sys::FocusOptions::new();
+        op.set_prevent_scroll(true);
+        let _ = s.focus_with_options(&op);
     });
 }
 
@@ -330,6 +391,7 @@ fn tecla(e: &KeyboardEvent) -> u8 {
 
 fn eventos() {
     let w = ventana();
+    enlaces();
     escucha(&w, "resize", |_: Event| {
         con(|a| a.mide());
     });
@@ -437,6 +499,7 @@ fn eventos() {
             }
             let k = tecla(&e);
             a.teclas |= k;
+            a.corre = e.shift_key();
             match e.code().as_str() {
                 "Space" => {
                     // En un botón, la barra espaciadora debe seguir activándolo.
@@ -459,34 +522,57 @@ fn eventos() {
         });
     });
     escucha(&w, "keyup", |e: KeyboardEvent| {
-        con(|a| a.teclas &= !tecla(&e));
+        con(|a| {
+            a.teclas &= !tecla(&e);
+            a.corre = e.shift_key();
+        });
     });
     escucha(&w, "blur", |_: Event| {
-        con(|a| a.teclas = 0);
+        con(|a| (a.teclas, a.corre) = (0, false));
     });
+    // Dedos (o ratón) sobre la maqueta: con uno se mira alrededor, con dos se acerca y se aleja.
     let lienzo = id("maqueta");
-    let arrastra: std::rc::Rc<std::cell::Cell<Option<(i32, i32, i32)>>> = Default::default();
-    let (d1, d2) = (arrastra.clone(), arrastra.clone());
-    escucha(&lienzo, "pointerdown", move |e: PointerEvent| d1.set(Some((e.pointer_id(), e.client_x(), e.client_y()))));
-    escucha(&w, "pointermove", move |e: PointerEvent| {
-        if let Some((n, x, y)) = d2.get().filter(|d| d.0 == e.pointer_id()) {
-            d2.set(Some((n, e.client_x(), e.client_y())));
-            con(|a| {
-                if let Some(p) = &mut a.paseo {
-                    p.yaw += (e.client_x() - x) as f32 * 0.0062;
-                    p.pitch = (p.pitch + (e.client_y() - y) as f32 * 0.0042).clamp(-0.12, 1.05);
-                }
-            });
-        }
+    let dedos: std::rc::Rc<RefCell<Vec<(i32, V2)>>> = Default::default();
+    let punto = |e: &PointerEvent| v2(e.client_x() as f32, e.client_y() as f32);
+    let d = dedos.clone();
+    escucha(&lienzo, "pointerdown", move |e: PointerEvent| {
+        let mut d = d.borrow_mut();
+        d.retain(|x| x.0 != e.pointer_id());
+        d.push((e.pointer_id(), punto(&e)));
     });
-    for t in ["pointerup", "pointercancel"] {
-        let d = arrastra.clone();
-        escucha(&w, t, move |e: PointerEvent| {
-            if d.get().is_some_and(|x| x.0 == e.pointer_id()) {
-                d.set(None);
+    let d = dedos.clone();
+    escucha(&w, "pointermove", move |e: PointerEvent| {
+        let mut d = d.borrow_mut();
+        let Some(i) = d.iter().position(|x| x.0 == e.pointer_id()) else { return };
+        let (antes, ahora) = (d[i].1, punto(&e));
+        let otro = d.iter().find(|x| x.0 != e.pointer_id()).map(|x| x.1);
+        d[i].1 = ahora;
+        con(|a| {
+            let Some(p) = &mut a.paseo else { return };
+            match otro {
+                Some(o) => p.acerca((antes - o).len().max(20.0) / (ahora - o).len().max(20.0)),
+                None => {
+                    p.yaw += (ahora.x - antes.x) * 0.0062;
+                    p.pitch = (p.pitch + (ahora.y - antes.y) * 0.0042).clamp(-0.12, 1.05);
+                }
             }
         });
+    });
+    for t in ["pointerup", "pointercancel"] {
+        let d = dedos.clone();
+        escucha(&w, t, move |e: PointerEvent| d.borrow_mut().retain(|x| x.0 != e.pointer_id()));
     }
+    let rueda = Closure::<dyn FnMut(web_sys::WheelEvent)>::new(|e: web_sys::WheelEvent| {
+        e.prevent_default();
+        // Unos navegadores cuentan en puntos y otros en renglones.
+        let d = e.delta_y() as f32 * if e.delta_mode() == 0 { 1.0 } else { 30.0 };
+        con(|a| {
+            if let Some(p) = &mut a.paseo {
+                p.acerca((d.clamp(-160.0, 160.0) * if e.ctrl_key() { 0.008 } else { 0.0016 }).exp());
+            }
+        });
+    });
+    con(|a| a.rueda = Some(rueda.into_js_value().unchecked_into()));
     // Palanca para el dedo.
     let palanca = id("palanca");
     let mueve = |e: &PointerEvent| {

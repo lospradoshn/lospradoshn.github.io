@@ -1,6 +1,7 @@
 //! Lo que hay en las áreas comunes: gradas, kioscos, juegos, columpios, bancas, letreros y alumbrado.
 //! Cada parque lleva lo que tiene en la realidad, en su lugar.
 
+use crate::arboles::hojarasca;
 use crate::casas::Copia;
 use crate::letreros;
 use crate::lindero::{self, ALTO_CRUCETA, Piezas};
@@ -27,33 +28,74 @@ fn suelo(p: V2) -> V3 {
     p.y(altura(p))
 }
 
-/// Gradas del anfiteatro: tres arcos que suben de la plazoleta al árbol.
+/// Gradas de la plaza: tres arcos anchos de concreto que al centro se tocan y hacia las puntas se abren. Lo que queda
+/// entre uno y otro es césped a la altura del asiento, porque suben por una colina.
 fn gradas(m: &mut Malla) {
-    let e = eje_gradas();
-    let a0 = e.y.atan2(e.x);
-    let n = 34;
-    for (r, h) in GRADAS {
-        let (r0, r1) = (r, r + 0.62);
-        let p = |i: usize, r: f32| {
-            let a = a0 - GRADAS_ABRE + 2.0 * GRADAS_ABRE * i as f32 / n as f32;
-            PLAZOLETA + v2(a.cos(), a.sin()) * r
-        };
-        let y = h;
-        for i in 0..n {
-            let (a, b, c, d) = (p(i, r0), p(i + 1, r0), p(i + 1, r1), p(i, r1));
-            m.quad(a.y(y), d.y(y), c.y(y), b.y(y), CONCRETO.tono(1.1));
-            m.quad(b.y(-0.1), a.y(-0.1), a.y(y), b.y(y), CONCRETO);
-            m.quad(d.y(-0.1), c.y(-0.1), c.y(y), d.y(y), CONCRETO);
+    let n = 44;
+    for (i, g) in GRADAS.iter().enumerate() {
+        let a = |k: usize| g.ang * (2.0 * k as f32 / n as f32 - 1.0);
+        let p = |k: usize, d: f32| de_gradas(g.frente(a(k).abs()) + d, a(k));
+        let y = g.h;
+        for k in 0..n {
+            let (a, b, c, d) = (p(k, 0.0), p(k + 1, 0.0), p(k + 1, HUELLA), p(k, HUELLA));
+            m.quad(a.y(y), b.y(y), c.y(y), d.y(y), CONCRETO.tono(1.1));
+            // Frente y espalda: se oscurecen donde topan con el suelo. Van redondos, sin que se noten los pedazos.
+            for (p, q, s) in [(a, b, -1.0f32), (c, d, 1.0)] {
+                let y0 = (altura(p).min(altura(q)) - 0.1).min(y - 0.1);
+                let n = |p: V2| ((p - PLAZA).norm() * s).y(0.0);
+                let u = |p: V2| en_gradas(p).1 * g.r;
+                let i = [(p, y0, 0.66), (q, y0, 0.66), (q, y, 1.0), (p, y, 1.0)].map(|(p, y, ao)| m.vert(p.y(y), n(p), v2(u(p), y), CONCRETO, ao));
+                m.tri(i[0], i[1], i[2]);
+                m.tri(i[0], i[2], i[3]);
+            }
         }
-        for (i, s) in [(0usize, 1.0f32), (n, -1.0)] {
-            let (a, d) = (p(i, r0), p(i, r1));
-            if s > 0.0 {
-                m.quad(a.y(-0.1), d.y(-0.1), d.y(y), a.y(y), CONCRETO);
-            } else {
-                m.quad(d.y(-0.1), a.y(-0.1), a.y(y), d.y(y), CONCRETO);
+        for (k, s) in [(0usize, 1.0f32), (n, -1.0)] {
+            let (a, d) = (p(k, 0.0), p(k, HUELLA));
+            let (a, d) = if s > 0.0 { (d, a) } else { (a, d) };
+            m.quad(a.y(-0.1), d.y(-0.1), d.y(y), a.y(y), CONCRETO);
+        }
+        // Césped hasta la grada de arriba, a la altura de este asiento.
+        if let Some(arriba) = GRADAS.get(i + 1) {
+            let verde = pinta(0x5d6f36, 1.0, Mat::Cesped);
+            let filas = 4;
+            let q = |k: usize, j: usize| {
+                let r = a(k).abs().min(g.ang - 0.002);
+                let (r0, r1) = (g.frente(r) + HUELLA - 0.01, arriba.frente(r) + 0.02);
+                let p = de_gradas(mezcla(r0, r1, j as f32 / filas as f32), a(k));
+                p.y(asiento(de_gradas(mezcla(r0 + 0.03, r1 - 0.05, j as f32 / filas as f32), r * a(k).signum())).unwrap_or(y - 0.04))
+            };
+            for k in 0..n {
+                if arriba.frente(a(k).abs().max(a(k + 1).abs())) - g.frente(a(k).abs().max(a(k + 1).abs())) - HUELLA < 0.04 {
+                    continue;
+                }
+                for j in 0..filas {
+                    m.quad(q(k, j), q(k + 1, j), q(k + 1, j + 1), q(k, j + 1), verde);
+                }
             }
         }
     }
+    // Escalones chicos a un lado del centro, para subir de una grada a la otra.
+    for (c, h) in escalones() {
+        let (r, a) = en_gradas(c);
+        m.en(M4::coloca(c.y(0.0), 0.0, 1.0), |m| {
+            let (u, t) = (eje_gradas().gira(a), eje_gradas().gira(a).perp());
+            let e = |x: f32, z: f32| u * z + t * x;
+            let base: Vec<V2> = [e(-0.62, -0.19), e(0.62, -0.19), e(0.62, 0.19), e(-0.62, 0.19)].to_vec();
+            let giro: f32 = (0..4).map(|i| base[i].cruz(base[(i + 1) % 4])).sum();
+            let base: Vec<V2> = if giro > 0.0 { base.into_iter().rev().collect() } else { base };
+            m.prisma(&base, h - 0.45, h, CONCRETO, CONCRETO.tono(1.1));
+        });
+        debug_assert!(r > 5.0);
+    }
+}
+
+/// Escalones chicos delante de cada grada: centro y altura, a medio camino entre una huella y la siguiente.
+pub fn escalones() -> [(V2, f32); 3] {
+    const A: f32 = -0.30;
+    std::array::from_fn(|i| {
+        let abajo = if i == 0 { 0.0 } else { GRADAS[i - 1].h };
+        (de_gradas(GRADAS[i].frente(A.abs()) - 0.19, A), (abajo + GRADAS[i].h) * 0.5)
+    })
 }
 
 // ---------------------------------------------------------------- kioscos
@@ -90,22 +132,27 @@ fn kiosco(m: &mut Malla) {
     m.esfera(c + v3(0.0, y0 - 0.25, 0.0), v3(0.13, 0.08, 0.13), 8, pinta(0xffdca8, 0.3, Mat::Luz).con_luz(255));
 }
 
-/// Columna blanca del kiosco grande: pedestal ancho con moldura, fuste y capitel.
-fn columna(m: &mut Malla, x: f32, z: f32) {
-    for (r, y0, y1) in [(0.25f32, 0.0f32, 1.08f32), (0.30, 1.08, 1.17), (0.18, 1.17, 2.26), (0.24, 2.26, 2.34), (0.21, 2.34, 2.46)] {
+/// Alto del capitel, donde nacen los arcos, y medio grueso de la viga que va de columna a columna.
+const CAPITEL: f32 = 2.46;
+const VIGA: f32 = 0.17;
+
+/// Columna blanca del kiosco grande: pedestal ancho con moldura, fuste, capitel y el trozo de viga que le cae encima.
+fn columna(m: &mut Malla, x: f32, z: f32, alto: f32) {
+    for (r, y0, y1) in [(0.25f32, 0.0f32, 1.05f32), (0.30, 1.05, 1.14), (0.18, 1.14, 2.26), (0.24, 2.26, 2.34), (0.21, 2.34, CAPITEL)] {
         m.caja_caras(v3(x - r, y0, z - r), v3(x + r, y1, z + r), BLANCO, if y0 == 0.0 { 0b110011 } else { 0b111111 });
     }
+    m.caja_caras(v3(x - VIGA, CAPITEL, z - VIGA), v3(x + VIGA, alto, z + VIGA), BLANCO, 0b110011);
 }
 
-/// Muro con arco rebajado entre dos columnas. `a` y `b` son los ejes de las columnas.
+/// Viga con arco rebajado entre dos columnas. `a` y `b` son los ejes de las columnas; los arcos nacen sobre el capitel.
 fn arco(m: &mut Malla, a: V2, b: V2, alto: f32) {
     let u = (b - a).norm();
-    let n = u.perp() * 0.13;
-    let (p, q) = (a + u * 0.15, b - u * 0.15);
-    let k = 14;
+    let n = u.perp() * VIGA;
+    let (p, q) = (a + u * VIGA, b - u * VIGA);
+    let k = 16;
     let y = |i: usize| {
         let t = 2.0 * i as f32 / k as f32 - 1.0;
-        2.40 + 0.44 * (1.0 - t * t).max(0.0).powf(0.55)
+        CAPITEL + 0.40 * (1.0 - t * t).max(0.0).powf(0.55)
     };
     let e = |i: usize| p.lerp(q, i as f32 / k as f32);
     for i in 0..k {
@@ -116,8 +163,51 @@ fn arco(m: &mut Malla, a: V2, b: V2, alto: f32) {
     }
 }
 
-/// El kiosco grande: tres arcos por lado y dos en cada punta, piso oscuro, techo de lámina roja y la barra de ladrillo
-/// en la esquina del sureste. El baño es otro edificio, al norte.
+/// Mostrador del lado este, entre dos columnas: base color vino, tapa clara, la parrilla y el lavamanos.
+/// Es lo único que hay bajo el techo; el resto del piso queda libre.
+fn mostrador(m: &mut Malla) {
+    let vino = pinta(0x4f1f23, 0.55, Mat::Pintura);
+    let tapa = pinta(0xd8d5cc, 0.35, Mat::Concreto);
+    let hierro = pinta(0x232527, 0.6, Mat::Metal);
+    let acero = pinta(0xc3c9cb, 0.22, Mat::Metal);
+    let (x0, x1, z0, z1, y) = (5.92f32, 6.62f32, 0.28f32, 3.22f32, 1.00f32);
+    m.caja_caras(v3(x0 + 0.06, 0.16, z0), v3(x1 - 0.05, y - 0.06, z1), vino, 0b110011);
+    m.caja(v3(x0, y - 0.06, z0), v3(x1, y, z1), tapa);
+    // Parrilla: cajón de hierro con brasas, varillas a lo ancho y respaldo.
+    let (gx0, gx1, gz0, gz1) = (6.02f32, 6.52f32, 0.52f32, 1.62f32);
+    for (p, q) in [
+        (v3(gx0, y, gz0), v3(gx0 + 0.03, y + 0.20, gz1)),
+        (v3(gx1 - 0.03, y, gz0), v3(gx1, y + 0.42, gz1)),
+        (v3(gx0 + 0.03, y, gz0), v3(gx1 - 0.03, y + 0.20, gz0 + 0.03)),
+        (v3(gx0 + 0.03, y, gz1 - 0.03), v3(gx1 - 0.03, y + 0.20, gz1)),
+    ] {
+        m.caja_caras(p, q, hierro, 0b110111);
+    }
+    m.quad(v3(gx0, y + 0.07, gz1), v3(gx1, y + 0.07, gz1), v3(gx1, y + 0.07, gz0), v3(gx0, y + 0.07, gz0), pinta(0x3a322c, 1.0, Mat::Tierra));
+    let n = 16;
+    for i in 0..n {
+        let z = mezcla(gz0 + 0.06, gz1 - 0.06, i as f32 / (n - 1) as f32);
+        m.caja(v3(gx0 + 0.02, y + 0.165, z - 0.009), v3(gx1 - 0.02, y + 0.183, z + 0.009), pinta(0x6d7174, 0.4, Mat::Metal));
+    }
+    // Lavamanos: pila de acero a ras de la tapa, con su llave.
+    let (px0, px1, pz0, pz1) = (6.04f32, 6.46f32, 2.14f32, 2.72f32);
+    for (p, q) in [
+        (v3(px0 - 0.03, y, pz0 - 0.03), v3(px0, y + 0.018, pz1 + 0.03)),
+        (v3(px1, y, pz0 - 0.03), v3(px1 + 0.03, y + 0.018, pz1 + 0.03)),
+        (v3(px0, y, pz0 - 0.03), v3(px1, y + 0.018, pz0)),
+        (v3(px0, y, pz1), v3(px1, y + 0.018, pz1 + 0.03)),
+    ] {
+        m.caja_caras(p, q, acero, 0b110111);
+    }
+    m.quad(v3(px0, y + 0.004, pz1), v3(px1, y + 0.004, pz1), v3(px1, y + 0.004, pz0), v3(px0, y + 0.004, pz0), pinta(0x6f7779, 0.25, Mat::Metal));
+    m.cilindro(v3(6.24, y + 0.005, 2.43), v3(6.24, y + 0.012, 2.43), 0.03, 0.03, 10, hierro);
+    let z = 2.43;
+    m.tubo(&[v3(6.53, y, z), v3(6.53, y + 0.26, z), v3(6.49, y + 0.32, z), v3(6.40, y + 0.33, z), v3(6.33, y + 0.29, z)], &[0.016; 5], 8, acero, true);
+    m.cilindro(v3(6.53, y + 0.10, z), v3(6.53, y + 0.10, z + 0.09), 0.012, 0.012, 6, acero);
+}
+
+/// El kiosco grande: tres arcos por lado y dos en cada punta, piso oscuro, techo de lámina roja y un mostrador en la
+/// punta del este. El baño es otro edificio, al norte.
 fn pabellon(m: &mut Malla) {
     m.en(M4::coloca(PABELLON.y(0.0), PABELLON_GIRO, 1.0), |m| {
         let (a, b) = (PABELLON_M.x, PABELLON_M.y);
@@ -126,14 +216,15 @@ fn pabellon(m: &mut Malla) {
         m.quad(v3(-ai, 0.17, bi), v3(ai, 0.17, bi), v3(ai, 0.17, -bi), v3(-ai, 0.17, -bi), pinta(0x53575b, 0.30, Mat::Piedra));
         let xs = [-6.6f32, -2.2, 2.2, 6.6];
         let (zn, zs) = (-3.5f32, 3.5f32);
-        let alto = 3.06;
+        // La viga llega hasta el cielo del techo, para que no quede luz entre los dos.
+        let alto = 3.16;
         m.en(M4::mueve(v3(0.0, 0.16, 0.0)), |m| {
             for x in xs {
-                columna(m, x, zn);
-                columna(m, x, zs);
+                columna(m, x, zn, alto);
+                columna(m, x, zs, alto);
             }
-            columna(m, xs[0], 0.0);
-            columna(m, xs[3], 0.0);
+            columna(m, xs[0], 0.0, alto);
+            columna(m, xs[3], 0.0, alto);
             for w in xs.windows(2) {
                 arco(m, v2(w[0], zn), v2(w[1], zn), alto);
                 arco(m, v2(w[0], zs), v2(w[1], zs), alto);
@@ -163,15 +254,7 @@ fn pabellon(m: &mut Malla) {
         for x in [-4.4f32, 0.0, 4.4] {
             m.esfera(v3(x, 3.02, 0.0), v3(0.13, 0.08, 0.13), 8, pinta(0xffdca8, 0.3, Mat::Luz).con_luz(255));
         }
-        // Barra: muro de ladrillo entre las dos columnas de la punta este y mostrador por dentro.
-        let ladrillo = pinta(0x7d3b2c, 0.9, Mat::Ladrillo);
-        let tapa = pinta(0xd8d5cc, 0.35, Mat::Piedra);
-        m.caja_caras(v3(6.50, 0.16, 0.22), v3(6.70, 1.14, 3.28), ladrillo, 0b110011);
-        m.caja(v3(6.42, 1.14, 0.20), v3(6.78, 1.20, 3.30), tapa);
-        m.caja_caras(v3(4.55, 0.16, 0.30), v3(4.95, 1.08, 3.30), ladrillo, 0b110011);
-        m.caja(v3(4.42, 1.08, 0.22), v3(5.08, 1.15, 3.38), tapa);
-        m.caja_caras(v3(5.95, 0.16, 0.9), v3(6.48, 1.02, 2.7), BLANCO, 0b110111);
-        m.caja_caras(v3(6.0, 1.02, 1.3), v3(6.44, 1.34, 2.3), pinta(0x2b2d2f, 0.6, Mat::Metal), 0b110111);
+        mostrador(m);
         bano(m);
         // Pilar blanco de los medidores, en la esquina del noroeste.
         m.caja_caras(v3(-5.75, 0.0, -5.05), v3(-5.25, 1.95, -4.75), BLANCO, 0b110111);
@@ -525,9 +608,9 @@ fn jardinera(m: &mut Malla, c: V2, r: f32, k: Pinta, alto: f32) {
     }
 }
 
-/// Isla redonda del árbol de la esquina este, con bordillo amarillo.
-fn isla_arbol(m: &mut Malla) {
-    let (c, r) = ISLA_ARBOL;
+/// Redondel del árbol grande del este: jardinera redonda con bordillo amarillo, en medio de la calle.
+fn redondel(m: &mut Malla) {
+    let (c, r) = REDONDEL;
     let amarillo = pinta(0xe0aa22, 0.6, Mat::Pintura);
     jardinera(m, c, r, amarillo, 0.20);
     let n = 28;
@@ -540,6 +623,80 @@ fn isla_arbol(m: &mut Malla) {
     m.prisma(&disco, 0.0, 0.16, pinta(0x6d5a43, 1.0, Mat::Tierra), pinta(0x6d5a43, 1.0, Mat::Tierra));
 }
 
+// ---------------------------------------------------------------- detalles de la calle
+
+/// Cable que sostiene un poste desde el suelo, con su funda amarilla.
+fn retenida(o: &mut Piezas, p: V2, hacia: V2) {
+    let b = p + hacia.norm() * 1.3;
+    let (a, b) = (p.y(6.9), b.y(altura(b)));
+    o.hilo(a, b, 0.015, 0.45);
+    let f = |t: f32| a.lerp(b, t);
+    o.m.cilindro(f(0.64), f(0.985), 0.036, 0.036, 8, pinta(0xe7b21e, 0.5, Mat::Mate));
+    o.m.cilindro(f(0.47), f(0.50), 0.055, 0.055, 7, pinta(0x3a2a26, 0.3, Mat::Metal));
+}
+
+/// Tapa pintada de azul en la acera, junto a un poste.
+fn tapa_azul(m: &mut Malla, p: V2, hacia: V2) {
+    // `hacia` mira a la calzada.
+    let (u, c) = (hacia.perp(), p - hacia * 0.95);
+    let y = altura(c) + 0.03;
+    let (a, b) = (u * 0.52, hacia * 0.36);
+    m.quad((c - a + b).y(y), (c + a + b).y(y), (c + a - b).y(y), (c - a - b).y(y), pinta(0x4a86c5, 0.8, Mat::Pintura));
+}
+
+/// Parrilla de hierro del drenaje, a ras de la calle. `u` va a lo largo de la cuneta.
+fn rejilla(m: &mut Malla, c: V2, u: V2) {
+    m.en(M4::coloca(c.y(0.0), (-u.y).atan2(u.x), 1.0), |m| {
+        let (a, b) = (0.56f32, 0.46f32);
+        m.quad(v3(-a, 0.006, b), v3(a, 0.006, b), v3(a, 0.006, -b), v3(-a, 0.006, -b), pinta(0x0b0b0c, 1.0, Mat::Mate));
+        let hierro = pinta(0x4a4b4c, 0.6, Mat::Metal);
+        for i in 0..=6 {
+            let x = mezcla(-a, a, i as f32 / 6.0);
+            m.caja_caras(v3(x - 0.028, 0.0, -b), v3(x + 0.028, 0.016, b), hierro, 0b110111);
+        }
+        for i in 0..=4 {
+            let z = mezcla(-b, b, i as f32 / 4.0);
+            m.caja_caras(v3(-a, 0.0, z - 0.028), v3(a, 0.014, z + 0.028), hierro, 0b110111);
+        }
+    });
+}
+
+/// El poste más cercano a un punto.
+fn poste_en(p: V2) -> Poste {
+    postes().into_iter().min_by(|a, b| (a.p - p).len().total_cmp(&(b.p - p).len())).unwrap()
+}
+
+/// Dónde se apoya el puntal del poste de la esquina sur.
+const PUNTAL: V2 = v2(20.4, 123.2);
+
+/// Lo que se ve junto a los postes en los remates de línea y en los parques: cables de apoyo, tapas, drenajes y hojas.
+fn detalles(o: &mut Piezas) {
+    let (n, w) = (CALLES[4].u(), CALLES[3].u());
+    // Final de la calle norte, final de la calle oeste y el parque del norte.
+    for (p, hacia) in [(CALLES[4].b, n), (SALIDA.1, w), (v2(-94.1, -203.0), n.perp() * -0.5 - n)] {
+        let q = poste_en(p);
+        retenida(o, q.p, hacia);
+        tapa_azul(&mut o.m, q.p, q.hacia);
+    }
+    let q = poste_en(v2(-94.1, -203.0));
+    for d in [4.4f32, 5.8] {
+        let c = q.p - n * d;
+        rejilla(&mut o.m, c + q.hacia * (dist_calle(c) + 0.62), n);
+    }
+    // Puntal de tubo en el poste de la esquina sur.
+    let q = poste_en(v2(12.9, 127.4));
+    o.m.cilindro(q.p.y(7.9), PUNTAL.y(-0.1), 0.055, 0.055, 8, pinta(0x9aa0a2, 0.5, Mat::Metal));
+    let tropiezos = obstaculos();
+    for (i, (c, r, k)) in [(ANILLO.0, 17.0f32, 210usize), (REDONDEL.0, 13.0, 90), (ARBOL, 17.0, 130)].into_iter().enumerate() {
+        hojarasca(&mut o.m, c, r, k, 40 + i as u64, |p| {
+            let trepa = asiento(p);
+            let adentro = (p - REDONDEL.0).len() < REDONDEL.1 + 0.3;
+            let estorba = tropiezos.iter().any(|(c, r)| (*c - p).len() < r + 0.1) || (p - c).len() < 2.2;
+            (!adentro && !estorba).then(|| trepa.unwrap_or_else(|| altura(p)))
+        });
+    }
+}
+
 // ---------------------------------------------------------------- cada parque
 
 /// Las áreas comunes, una por una. Van separadas para no dibujar las que quedan fuera de la vista.
@@ -547,7 +704,7 @@ pub fn areas() -> Vec<Piezas> {
     let mira = |d: V2| d.x.atan2(d.y);
     let mut v = Vec::new();
 
-    // Parque principal: el árbol, las gradas y la plazoleta.
+    // Parque principal: el árbol, las gradas y la plaza.
     let mut o = Piezas::new();
     gradas(&mut o.m);
     basurero(&mut o.m, v2(194.2, -20.4));
@@ -682,7 +839,10 @@ pub fn areas() -> Vec<Piezas> {
 
     // Señales, túmulos, isla del árbol y lo que separa parques y lotes.
     let mut o = Piezas::new();
-    isla_arbol(&mut o.m);
+    redondel(&mut o.m);
+    rampas_de_acera(&mut o.m);
+    registros_de_calle(&mut o.m);
+    detalles(&mut o);
     for (k, x) in
         [(8usize, SOLAR_ARBOL.p(-11.5, 0.0)), (9, SOLAR_ARBOL.p(11.5, 0.0)), (6, SOLAR_TORRES.p(-11.5, 0.0)), (5, SOLAR_TORRES.p(11.5, 0.0)), (4, v2(-52.0, -190.0))]
     {
@@ -703,7 +863,7 @@ pub fn areas() -> Vec<Piezas> {
 
 /// Tropiezos de las áreas comunes para quien camina: centro y radio.
 pub fn obstaculos() -> Vec<(V2, f32)> {
-    let mut v = vec![(JARDINERA, 4.85), (ISLA_ARBOL.0, 1.1)];
+    let mut v = vec![(JARDINERA, 4.85), (PUNTAL, 0.12)];
     for i in 0..8 {
         let a = (i as f32 + 0.5) / 8.0 * TAU;
         v.push((KIOSCO + v2(a.cos(), a.sin()) * 4.6, 0.22));
@@ -714,10 +874,9 @@ pub fn obstaculos() -> Vec<(V2, f32)> {
         v.push((w(x, 3.5), 0.34));
     }
     v.extend([(w(-6.6, 0.0), 0.34), (w(6.6, 0.0), 0.34), (w(-5.5, -4.9), 0.32)]);
-    // Barra y baño, como hileras de círculos.
+    // Mostrador y baño, como hileras de círculos.
     for i in 0..5 {
-        v.push((w(4.75, 0.5 + i as f32 * 0.7), 0.36));
-        v.push((w(6.3, 0.5 + i as f32 * 0.7), 0.42));
+        v.push((w(6.3, 0.45 + i as f32 * 0.65), 0.40));
     }
     for (x, z, r) in [(-1.4f32, -0.9f32, 1.45f32), (1.4, -0.9, 1.45), (-1.4, 0.9, 1.45), (1.4, 0.9, 1.45), (0.0, 0.0, 2.3)] {
         v.push((w(BANO.0.x + x, BANO.0.y + z), r));
@@ -753,10 +912,11 @@ pub fn poste() -> Malla {
     m
 }
 
-/// Reflector de los parques: poste negro alto sobre un disco de concreto, con panel solar y lámpara.
+/// Reflector de los parques: poste negro alto sembrado en una llanta, con panel solar y lámpara.
 pub fn farol() -> Malla {
     let mut m = Malla::new();
-    m.torno(V3::CERO, &[(0.40, -0.05), (0.40, 0.16), (0.34, 0.20), (0.0, 0.20)], 12, pinta(0x3a3c3e, 0.9, Mat::Concreto));
+    let llanta = pinta(0x1d1d1e, 0.9, Mat::Mate);
+    m.torno(V3::CERO, &[(0.34, -0.05), (0.43, 0.02), (0.46, 0.09), (0.44, 0.17), (0.36, 0.21), (0.27, 0.20), (0.25, 0.12), (0.0, 0.12)], 18, llanta);
     m.tubo(&[v3(0.0, 0.18, 0.0), v3(0.0, 6.3, 0.0)], &[0.065, 0.045], 8, NEGRO, true);
     m.en(M4::mueve(v3(0.0, 6.35, 0.0)) * M4::gira(v3(1.0, 0.0, 0.0), 0.62), |m| {
         m.caja(v3(-0.42, 0.0, -0.36), v3(0.42, 0.04, 0.30), pinta(0x18202c, 0.15, Mat::Metal));
@@ -769,15 +929,52 @@ pub fn farol() -> Malla {
     m
 }
 
-/// Rampa azul de esquina, con el bordillo amarillo a los lados. Mira a la calle (+z).
-pub fn rampa() -> Malla {
-    let mut m = Malla::new();
-    m.quad(v3(-0.78, 0.030, 0.60), v3(0.78, 0.030, 0.60), v3(0.78, 0.035, -0.62), v3(-0.78, 0.035, -0.62), pinta(0x2f7fd0, 0.8, Mat::Pintura));
-    for s in [-1.0f32, 1.0] {
-        let (a, b) = if s < 0.0 { (-1.95, -0.80) } else { (0.80, 1.95) };
-        m.quad(v3(a, 0.032, 0.60), v3(b, 0.032, 0.60), v3(b, 0.034, 0.41), v3(a, 0.034, 0.41), pinta(0xeab02a, 0.8, Mat::Pintura));
+/// Las rampas de las esquinas: la parte azul baja de la acera a la calle y, a los lados, el bordillo va pintado de
+/// amarillo. Todo sigue la orilla de la calzada, también en las curvas.
+fn rampas_de_acera(m: &mut Malla) {
+    let azul = pinta(0x2f7fd0, 0.8, Mat::Pintura);
+    let amarillo = pinta(0xeab02a, 0.8, Mat::Pintura);
+    for r in rampas() {
+        let n = r.len() - 1;
+        let largo = 2.0 * (RAMPA_M + RAMPA_LADO);
+        let o = Orilla::cerca(r[0].0);
+        // Cuatro rieles a lo largo de la orilla: borde de la calle, quiebre del bordillo, su espalda y el pie de la acera.
+        let rieles: Vec<[V2; 4]> = r.iter().map(|q| [-0.02, 0.05, BORDILLO, FRANJA + 0.10].map(|d| o.desde(*q, d))).collect();
+        for i in 0..n {
+            // Distancia al centro de la rampa, a mitad de este pedazo.
+            let s = ((i as f32 + 0.5) / n as f32 - 0.5) * largo;
+            let mut faja = |a: usize, b: usize, ya: f32, yb: f32, k: Pinta| {
+                m.quad(rieles[i][a].y(ya), rieles[i + 1][a].y(ya), rieles[i + 1][b].y(yb), rieles[i][b].y(yb), k);
+            };
+            if s.abs() < RAMPA_M {
+                faja(0, 3, 0.018, 0.034, azul);
+            } else {
+                faja(0, 1, 0.012, 0.030, amarillo.tono(0.86));
+                faja(1, 2, 0.030, 0.036, amarillo);
+            }
+        }
     }
-    m
+}
+
+/// Tapas de registro: una losa en rombo al centro de la calle, con su tapa redonda.
+fn registros_de_calle(m: &mut Malla) {
+    let losa = pinta(0xa7a198, 0.9, Mat::Concreto);
+    let junta = pinta(0x3c3a36, 0.95, Mat::Mate);
+    for (c, u) in registros() {
+        m.en(M4::coloca(c.y(0.0), (-u.y).atan2(u.x), 1.0), |m| {
+            let q = [v2(-0.72, 0.0), v2(0.0, 1.02), v2(0.72, 0.0), v2(0.0, -1.02)];
+            let y = 0.006;
+            m.quad(q[0].y(y), q[1].y(y), q[2].y(y), q[3].y(y), losa);
+            for i in 0..4 {
+                let (a, b) = (q[i], q[(i + 1) % 4]);
+                let n = (b - a).norm().perp() * 0.016;
+                m.quad((a - n).y(y + 0.002), (a + n).y(y + 0.002), (b + n).y(y + 0.002), (b - n).y(y + 0.002), junta);
+            }
+            m.torno(V3::CERO, &[(0.37, 0.0), (0.37, y + 0.003), (0.0, y + 0.003)], 28, junta);
+            m.torno(V3::CERO, &[(0.335, 0.0), (0.335, y + 0.007), (0.0, y + 0.007)], 28, losa.tono(0.93));
+            m.caja(v3(-0.06, y, -0.014), v3(0.06, y + 0.011, 0.014), junta);
+        });
+    }
 }
 
 /// Señal de alto, de frente a +z.
@@ -852,6 +1049,13 @@ pub fn arbustos() -> (Vec<Copia>, Vec<Copia>) {
         let p = p + v2(-0.3, 0.95) * (1.2 + d).max(0.0);
         let e = az.en(0.55, 0.95);
         mata(&mut az, p, e, [0.95, 1.1, 0.7]);
+    }
+    // Monte que crece pegado a la espalda de la última grada.
+    for i in 0..70 {
+        let a = mezcla(-1.08, 1.08, i as f32 / 69.0) + az.en(-0.02, 0.02);
+        let p = de_gradas(GRADAS[2].frente(a.abs()) + HUELLA + az.en(0.08, 0.75), a);
+        let e = az.en(0.16, 0.44);
+        mata(&mut az, p, e, [1.15, 1.2, 0.6]);
     }
     // Matas a la entrada de los senderos.
     for (s, l) in [(&SOLAR_ARBOL, [(4.4, 17.8), (8.4, 17.0), (-4.4, -16.4), (-8.5, -15.6)]), (&SOLAR_TORRES, [(4.5, 16.6), (8.5, 15.8), (-4.5, -17.0), (-8.5, -16.2)])] {
@@ -1015,7 +1219,6 @@ mod pruebas {
             ("auto0", auto(0)),
             ("auto1", auto(1)),
             ("auto2", auto(2)),
-            ("rampa", rampa()),
             ("alto", alto()),
             ("veinte", veinte()),
             ("pez", pez()),
@@ -1034,17 +1237,46 @@ mod pruebas {
     /// Nada de lo que hay en los parques estorba en una calle ni se sale del muro.
     #[test]
     fn los_parques_no_invaden_calles() {
-        let isla = ISLA_ARBOL;
-        for (i, o) in areas().iter().enumerate() {
+        let isla = (REDONDEL.0, REDONDEL.1);
+        let todas = areas();
+        for (i, o) in todas.iter().enumerate() {
+            // En la última van los detalles de la calle: pueden estar en la franja verde, pero no sobre la calzada.
+            let libre = if i + 1 == todas.len() { 0.2 } else { ACERA - 0.5 };
             for v in &o.m.v {
                 let p = v2(v.p[0], v.p[2]);
                 if v.p[1] < 0.3 || (p - isla.0).len() < isla.1 + 0.4 {
                     continue;
                 }
-                assert!(dist_calle(p) > ACERA - 0.5, "área {i}: {:?} a {} de la calle", v.p, dist_calle(p));
+                assert!(dist_calle(p) > libre, "área {i}: {:?} a {} de la calle", v.p, dist_calle(p));
                 assert!(dist_poli(p, &CONTORNO) < 0.3, "área {i}: {:?} fuera del muro", v.p);
             }
         }
+    }
+
+    /// Las caras de las gradas miran hacia afuera: si no, se hacen sombra a sí mismas.
+    #[test]
+    fn las_gradas_miran_hacia_la_plaza() {
+        let mut m = Malla::new();
+        gradas(&mut m);
+        let (mut frente, mut espalda) = (0, 0);
+        for v in &m.v {
+            let (p, n) = (v2(v.p[0], v.p[2]), v3(v.n[0] as f32, v.n[1] as f32, v.n[2] as f32).norm());
+            assert!(n.y > -0.1, "una cara mira hacia abajo en {:?}", v.p);
+            let (r, a) = en_gradas(p);
+            let hacia = n.xz().dot((p - PLAZA).norm());
+            if n.y.abs() < 0.1 && hacia.abs() > 0.9 {
+                let es_frente = GRADAS.iter().any(|g| (r - g.frente(a.abs())).abs() < 0.02 && a.abs() < g.ang + 0.01);
+                let es_espalda = GRADAS.iter().any(|g| (r - g.frente(a.abs()) - HUELLA).abs() < 0.02);
+                if es_frente && !es_espalda {
+                    assert!(hacia < 0.0);
+                    frente += 1;
+                } else if es_espalda && !es_frente {
+                    assert!(hacia > 0.0);
+                    espalda += 1;
+                }
+            }
+        }
+        assert!(frente > 50 && espalda > 50, "{frente} {espalda}");
     }
 
     #[test]

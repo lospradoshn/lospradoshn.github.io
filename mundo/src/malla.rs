@@ -29,7 +29,8 @@ pub enum Mat {
     Serpentina = 18,
     /// Césped sobre piezas levantadas del suelo, como las jardineras.
     Cesped = 19,
-    Ladrillo = 20,
+    /// El tablero del aviso a los vecinos, con su propia textura.
+    Aviso = 20,
 }
 
 #[repr(C)]

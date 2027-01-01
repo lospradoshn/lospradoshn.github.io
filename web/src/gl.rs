@@ -11,7 +11,7 @@ use web_sys::{
 pub type Gl = WebGl2RenderingContext;
 
 /// Unidad fija de cada textura: se asigna una vez por programa y no se vuelve a tocar.
-pub const UNIDADES: [(&str, i32); 12] = [
+pub const UNIDADES: [(&str, i32); 13] = [
     ("uRuido", 0),
     ("uMapaA", 1),
     ("uMapaB", 2),
@@ -24,6 +24,7 @@ pub const UNIDADES: [(&str, i32); 12] = [
     ("uAlturas", 9),
     ("uOtra", 10),
     ("uLetreros", 11),
+    ("uAviso", 12),
 ];
 
 pub fn bytes<T: Copy>(v: &[T]) -> &[u8] {

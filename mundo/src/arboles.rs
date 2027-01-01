@@ -1,6 +1,7 @@
 //! Árboles que crecen solos: las ramas buscan luz dentro de la copa (colonización del espacio)
 //! y el grosor sale de cuántas ramas sostiene cada una, como en un árbol de verdad.
 
+use crate::lindero::Piezas;
 use crate::malla::*;
 use crate::mates::*;
 
@@ -364,6 +365,119 @@ pub fn arbol_mayor(semilla: u64, calidad: f32) -> Arbol {
     })
 }
 
+/// El del redondel del este: tronco muy grueso con contrafuertes, y la copa empieza alta.
+pub fn arbol_redondel(calidad: f32) -> Arbol {
+    crece(&Especie {
+        semilla: 23,
+        fuste: 7.6,
+        copa: v2(9.6, 9.0),
+        puntos: 900,
+        paso: 0.86,
+        hojas: (5_600.0 * calidad) as usize,
+        hoja: 1.08 / calidad.sqrt(),
+        grosor: 1.62,
+        raices: 0.72,
+        corteza: 0x8b7a6e,
+        figura: 0,
+        sombrilla: 0.45,
+        huecos: 0.60,
+    })
+}
+
+/// El de la esquina sur: bota casi todas las hojas en la época seca, así que se ven sus ramas.
+pub fn arbol_ralo(calidad: f32) -> Arbol {
+    crece(&Especie {
+        semilla: 12,
+        fuste: 6.6,
+        copa: v2(11.4, 9.4),
+        puntos: 1150,
+        paso: 0.80,
+        hojas: (900.0 * calidad.max(0.6)) as usize,
+        hoja: 0.86,
+        grosor: 0.98,
+        raices: 0.8,
+        corteza: 0x857468,
+        figura: 0,
+        sombrilla: 0.72,
+        huecos: 0.55,
+    })
+}
+
+/// Bombillos colgados del árbol grande: una tira enrollada al tronco y otra que va de rama en rama alrededor.
+/// Sale en el marco del árbol.
+pub fn guirnalda(a: &Arbol) -> Piezas {
+    let mut o = Piezas::new();
+    // Solo el tronco: lo que queda cerca del eje y debajo de la copa.
+    let tronco: Vec<V3> = a.tronco.v.iter().filter(|v| v.p[1] < 7.0 && v.p[0].abs() < 2.6 && v.p[2].abs() < 2.6).map(|v| v3(v.p[0], v.p[1], v.p[2])).collect();
+    // Por dónde pasa la corteza a cierta altura y en cierta dirección.
+    let corteza = |y: f32, g: f32| {
+        let anillo: Vec<V2> = tronco.iter().filter(|v| (v.y - y).abs() < 0.55).map(|v| v.xz()).collect();
+        let c = anillo.iter().fold(V2::default(), |s, p| s + *p) / anillo.len().max(1) as f32;
+        let d = v2(g.cos(), g.sin());
+        let r = anillo.iter().map(|p| *p - c).filter(|q| q.norm().dot(d) > 0.93).fold(0.0f32, |m, q| m.max(q.len()));
+        (c + d * (r.max(0.6) + 0.07)).y(y)
+    };
+    let mut tiras: Vec<Vec<V3>> = Vec::new();
+    let n = 54;
+    tiras.push((0..=n).map(|i| i as f32 / n as f32).map(|t| corteza(mezcla(1.9, 6.0, t), t * TAU * 3.0)).collect());
+    // De rama en rama: en cada rumbo, la ramita que cuelga más bajo a buena distancia del tronco.
+    let k = 9usize;
+    let mut puntos = vec![(f32::MAX, V3::CERO); k];
+    for v in &a.tronco.v {
+        let p = v3(v.p[0], v.p[1], v.p[2]);
+        let r = p.xz().len();
+        if p.y > 4.2 && p.y < 12.0 && r > 4.0 && r < 9.5 {
+            let i = ((p.z.atan2(p.x) / TAU).rem_euclid(1.0) * k as f32) as usize % k;
+            let peso = p.y + 0.5 * (r - 6.4).abs();
+            if peso < puntos[i].0 {
+                puntos[i] = (peso, p);
+            }
+        }
+    }
+    let puntos: Vec<V3> = puntos.into_iter().filter(|p| p.0 < f32::MAX).map(|p| p.1).collect();
+    for i in 0..puntos.len() {
+        let (p, q) = (puntos[i], puntos[(i + 1) % puntos.len()]);
+        let baja = (p - q).len() * 0.13;
+        let n = 12;
+        tiras.push((0..=n).map(|j| j as f32 / n as f32).map(|t| p.lerp(q, t) - v3(0.0, baja * 4.0 * t * (1.0 - t) + 0.05, 0.0)).collect());
+    }
+    let (negro, vidrio) = (pinta(0x1b1c1e, 0.6, Mat::Mate), pinta(0xffd9a2, 0.2, Mat::Luz).con_luz(255));
+    for t in tiras {
+        // Un bombillo cada 65 cm de cable, aunque cambie de tramo.
+        let mut falta = 0.3;
+        for w in t.windows(2) {
+            o.hilo(w[0], w[1], 0.016, 0.06);
+            let largo = (w[1] - w[0]).len();
+            while falta < largo {
+                let p = w[0].lerp(w[1], falta / largo);
+                o.m.caja_caras(p - v3(0.018, 0.075, 0.018), p + v3(0.018, 0.0, 0.018), negro, 0b110011);
+                o.m.esfera(p - v3(0.0, 0.125, 0.0), v3(0.048, 0.062, 0.048), 6, vidrio);
+                falta += 0.65;
+            }
+            falta -= largo;
+        }
+    }
+    o
+}
+
+/// Hojas secas en el suelo, alrededor de un árbol.
+pub fn hojarasca(m: &mut Malla, c: V2, radio: f32, cuantas: usize, semilla: u64, suelo: impl Fn(V2) -> Option<f32>) {
+    let mut az = Azar::new(semilla);
+    for _ in 0..cuantas {
+        let (a, r) = (az.en(0.0, TAU), radio * az.f().powf(0.62));
+        let p = c + v2(a.cos(), a.sin()) * r;
+        let Some(y) = suelo(p) else { continue };
+        let k = pinta(az.de(&[0x8a4f24, 0xa9652c, 0x6e4022, 0xb98a30, 0x94562a, 0x5f3a22]), 0.9, Mat::Mate);
+        let (l, w, g) = (az.en(0.10, 0.17), az.en(0.06, 0.10), az.en(0.0, TAU));
+        // Lámina apenas doblada por el nervio.
+        m.en(M4::coloca(p.y(y + 0.012), g, 1.0), |m| {
+            let (e, f) = (az.en(0.01, 0.045), az.en(0.01, 0.045));
+            m.quad(v3(-l, 0.0, 0.0), v3(0.0, e, w), v3(l, 0.01, 0.0), v3(0.0, 0.0, 0.0), k);
+            m.quad(v3(-l, 0.0, 0.0), v3(0.0, 0.0, 0.0), v3(l, 0.01, 0.0), v3(0.0, f, -w), k.tono(0.9));
+        });
+    }
+}
+
 /// Árbol de jardín.
 pub fn arbol_jardin(semilla: u64, calidad: f32) -> Arbol {
     crece(&Especie {
@@ -491,6 +605,25 @@ mod pruebas {
         assert!(a.hojas.iter().all(|h| h.p[1] > 1.8), "hojas a ras de suelo");
         assert!(a.tronco.v.len() < 60_000, "{} vértices", a.tronco.v.len());
         assert!(!a.ramas.is_empty());
+    }
+
+    #[test]
+    fn los_bombillos_cuelgan_del_arbol() {
+        let a = arbol_grande(0.5);
+        let o = guirnalda(&a);
+        let luces: Vec<V3> = o.m.v.iter().filter(|v| v.m[0] == Mat::Luz as u8).map(|v| v3(v.p[0], v.p[1], v.p[2])).collect();
+        println!("{} bombillos, {} hilos", luces.len() / 28, o.hilos.len());
+        assert!(luces.len() > 28 * 70);
+        // Altos para que nadie tropiece, y debajo de la copa.
+        assert!(luces.iter().all(|p| p.y > 1.6 && p.y < 9.5 && p.xz().len() < 11.0));
+    }
+
+    #[test]
+    fn el_del_redondel_cabe_en_su_jardinera() {
+        let a = arbol_redondel(0.5);
+        let base = a.tronco.v.iter().filter(|v| v.p[1] < 0.4).fold(0.0f32, |m, v| m.max(v2(v.p[0], v.p[2]).len()));
+        assert!((1.5..3.0).contains(&base), "el tronco mide {base} m de radio en el suelo");
+        assert!(a.hojas.iter().all(|h| h.p[1] > 3.5), "estorba a los vehículos");
     }
 
     #[test]

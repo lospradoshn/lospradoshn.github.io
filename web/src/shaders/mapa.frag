@@ -1,52 +1,49 @@
-// Pinta el mapa del suelo una sola vez: distancias a calles y senderos, rumbo de las juntas y luz de los postes.
+// Pinta el mapa del suelo una sola vez: distancias a calles y senderos, de qué calle es cada punto y luz de los postes.
 in vec2 vQ;
-// Todo el plano en un solo bloque. Las primeras filas dicen dónde empieza cada lista y cuántos elementos trae.
-layout(std140) uniform Plano { vec4 uD[400]; };
-#define CALLES 0
-#define VIAS 1
-#define CONTORNO 2
-#define SENDEROS 3
-#define LAMPARAS 4
-#define ANILLOS 5
-#define CUADRO 6
-#define ANTESALA 7
 uniform sampler2D uAlturas;
 layout(location = 0) out vec4 oA;
 layout(location = 1) out vec4 oB;
 
-float seg(vec2 p, vec2 a, vec2 b) {
-  vec2 q = p - a, r = b - a;
-  return length(q - r * sat(dot(q, r) / dot(r, r)));
-}
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
+
+// Distancia a la orilla de la calzada, con las esquinas redondeadas.
+float calzada(vec2 p) {
+  float d = 1e5;
+  ivec2 r = ivec2(uD[CALLES].xy);
+  for (int i = 0; i < r.y; i++) {
+    vec4 s = uD[r.x + i * 4];
+    d = smin(d, seg(p, s.xy, s.zw) - uD[r.x + i * 4 + 1].x, 6.5);
+  }
+  return smin(d, seg(p, uD[BOCA].xy, uD[BOCA].zw) - uD[CUADRO].w, 6.5);
+}
 
 void main() {
   vec2 p = uD[CUADRO].xy + vQ * uD[CUADRO].z;
-  float d = 1e5, cerca = 1e5, rumbo = 0., eje = 0.;
+  // Las dos calles más cercanas: la primera es la dueña del punto; la segunda dice si hay un cruce al lado.
+  float d = calzada(p), e1 = 1e5, e2 = 1e5, cual = 0.;
   ivec2 r = ivec2(uD[CALLES].xy);
   for (int i = 0; i < r.y; i++) {
-    vec4 s = uD[r.x + i * 2];
-    float e = seg(p, s.xy, s.zw) - uD[r.x + i * 2 + 1].x;
-    d = smin(d, e, 6.5);
-    if (e < cerca) {
-      cerca = e;
-      vec2 u = normalize(s.zw - s.xy);
-      if (u.y < 0.) u = -u;
-      rumbo = atan(u.y, u.x);
-      eje = (p.x - s.x) * -u.y + (p.y - s.y) * u.x;
-    }
+    vec4 s = uD[r.x + i * 4];
+    float e = seg(p, s.xy, s.zw) - uD[r.x + i * 4 + 1].x;
+    if (e < e1) { e2 = e1; e1 = e; cual = float(i); } else e2 = min(e2, e);
+  }
+  // En las esquinas la distancia crece más despacio; se corrige para que bordillo y acera midan igual en todas partes.
+  if (d > -1.2 && d < 4.) {
+    const float E = .05;
+    float g = length(vec2(calzada(p + vec2(E, 0.)) - calzada(p - vec2(E, 0.)), calzada(p + vec2(0., E)) - calzada(p - vec2(0., E)))) / (2. * E);
+    d = mix(d, d / max(g, .15), smoothstep(-1.2, -.3, d));
   }
   float t = 1e5;
   r = ivec2(uD[SENDEROS].xy);
   for (int i = 0; i < r.y; i++) t = smin(t, seg(p, uD[r.x + i].xy, uD[r.x + i].zw) - uD[SENDEROS].z, 1.6);
-  // Anillos (con medio ancho) y plazoletas (con medio ancho 0).
+  // Anillos (con medio ancho) y plazas (con medio ancho 0).
   r = ivec2(uD[ANILLOS].xy);
   for (int i = 0; i < r.y; i++) {
     vec4 a = uD[r.x + i];
     float e = length(p - a.xy) - a.z;
     t = smin(t, a.w > 0. ? abs(e) - a.w : e, a.w > 0. ? 1.6 : 1.2);
   }
-  oA = vec4(d, t, rumbo, eje);
+  oA = vec4(d, t, cual, e2 - max(e1, 0.));
 
   float v = 1e5;
   r = ivec2(uD[VIAS].xy);
@@ -64,9 +61,9 @@ void main() {
   vec2 q = abs(p - uD[ANTESALA].xy) - uD[ANTESALA].zw + 3.;
   c = min(c, length(max(q, 0.)) + min(max(q.x, q.y), 0.) - 3.);
 
-  // Sobre losas y entradas de concreto no crece césped: queda apenas dentro del borde, sin que cambie el color del suelo.
-  float losa = texture(uAlturas, vQ).r;
-  if (losa > .014 && losa < .24) c = max(c, -.2);
+  // Sobre losas, rampas y entradas de concreto no crece césped. Se marca con una distancia a las vías que no puede ser.
+  float losa = textureLod(uAlturas, vQ, 0.).r;
+  if (v > 3.) v = losa > .012 && losa < .24 ? 100. : min(v, 50.);
 
   float l = 0.;
   r = ivec2(uD[LAMPARAS].xy);
@@ -81,7 +78,7 @@ void main() {
   for (int i = 0; i < 40; i++) {
     float a = float(i) * 2.39996, r = sqrt(float(i) + .5) / 6.3;
     vec2 q = vQ + vec2(cos(a), sin(a)) * r * r * 7.5 / uD[CUADRO].z;
-    ao += sat(texture(uAlturas, q).r * .42) * (1.15 - r);
+    ao += sat(textureLod(uAlturas, q, 1.).r * .42) * (1.15 - r);
   }
   oB = vec4(v, l, c, sat(ao / 17.));
 }

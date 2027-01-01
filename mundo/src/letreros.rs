@@ -1,18 +1,16 @@
-//! Los letreros de la maqueta: estacionamiento de visitas, alto, velocidad y el aviso de la primera jardinera.
+//! Los letreros de la maqueta: estacionamiento de visitas, alto y velocidad.
 //! Todos caben en una textura de un solo canal; cada pieza toma su parte.
 
 use crate::letra;
 use crate::mates::*;
-use crate::rotulo;
 
-pub const ANCHO: usize = 1024;
+pub const ANCHO: usize = 512;
 pub const ALTO: usize = 512;
 
 /// Partes de la textura (x0, y0, x1, y1 de 0 a 1; y hacia arriba) y la proporción de cada letrero.
-pub const VISITAS: [f32; 4] = [0.0, 0.0, 0.5, 0.5];
-pub const AVISO: [f32; 4] = [0.5, 0.0, 1.0, 0.72];
-pub const PARE: [f32; 4] = [0.0, 0.52, 0.25, 0.77];
-pub const VEINTE: [f32; 4] = [0.26, 0.52, 0.385, 0.77];
+pub const VISITAS: [f32; 4] = [0.0, 0.0, 1.0, 0.5];
+pub const PARE: [f32; 4] = [0.0, 0.52, 0.5, 0.77];
+pub const VEINTE: [f32; 4] = [0.52, 0.52, 0.77, 0.77];
 
 struct Hoja {
     img: Vec<f32>,
@@ -93,24 +91,6 @@ impl Hoja {
             }
         }
     }
-
-    /// Renglón de texto chico: de lejos solo se ve una raya quebrada.
-    fn renglon(&mut self, parte: [f32; 4], x0: f32, x1: f32, y: f32, az: &mut Azar) {
-        let (px, py) = (parte[0] * ANCHO as f32, parte[1] * ALTO as f32);
-        let (pw, ph) = ((parte[2] - parte[0]) * ANCHO as f32, (parte[3] - parte[1]) * ALTO as f32);
-        let (mut x, fin) = (px + x0 * pw, px + x1 * pw);
-        while x < fin {
-            let w = az.en(6.0, 19.0);
-            for j in 0..3 {
-                for i in 0..w as usize {
-                    let k = (py + y * ph) as usize + j;
-                    let q = k * ANCHO + (x as usize + i).min(ANCHO - 1);
-                    self.img[q] = self.img[q].max(0.62);
-                }
-            }
-            x += w + 4.0;
-        }
-    }
 }
 
 /// Letras de trazo recto en una cuadrícula de 6 × 10.
@@ -137,48 +117,11 @@ fn trazos(c: char) -> &'static [(f32, f32, f32, f32)] {
 /// La textura completa, un byte por punto; la primera fila es la de abajo.
 pub fn textura() -> Vec<u8> {
     let mut h = Hoja { img: vec![0.0; ANCHO * ALTO] };
-    let mut az = Azar::new(31);
     h.titulo(VISITAS, 2.0, "ESTACIONAMIENTO", v2(0.5, 0.60), 0.132);
     h.titulo(VISITAS, 2.0, "DE VISITAS", v2(0.5, 0.34), 0.132);
-    // Aviso de la primera jardinera: título, dos columnas de texto menudo y el logotipo.
-    let f = 1.389;
-    h.titulo(AVISO, f, "ESTIMADO VECINO", v2(0.5, 0.885), 0.088);
-    h.titulo(AVISO, f, "Antes de construir", v2(0.5, 0.775), 0.056);
-    for i in 0..9 {
-        let y = 0.66 - i as f32 * 0.052;
-        let (a, b) = (az.en(0.38, 0.47), az.en(0.84, 0.94));
-        h.renglon(AVISO, 0.07, a, y, &mut az);
-        h.renglon(AVISO, 0.53, b, y, &mut az);
-    }
-    let logo: Vec<Vec<V2>> = rotulo::LETRAS.iter().flat_map(|l| rotulo::poligonos(l, 6)).collect();
-    let m = rotulo::MARCO;
-    let (w, a) = (0.36f32, 0.36 / rotulo::ASPECTO * f);
-    let (pw, ph) = (AVISO[2] - AVISO[0], AVISO[3] - AVISO[1]);
-    h.par(
-        &logo,
-        (v2(m[0], m[1]), v2(m[2], m[3])),
-        [AVISO[0] + pw * (0.5 - w * 0.5), AVISO[1] + ph * 0.055, AVISO[0] + pw * (0.5 + w * 0.5), AVISO[1] + ph * (0.055 + a)],
-    );
     h.palo(PARE, 2.0, "ALTO", v2(0.5, 0.5), 0.62, 1.05);
     h.palo(VEINTE, 1.0, "20", v2(0.5, 0.5), 0.60, 0.95);
     h.img.iter().map(|v| (v * 255.0) as u8).collect()
-}
-
-impl Hoja {
-    /// Relleno par e impar, para el logotipo: sus letras huecas traen el hueco como otro lazo.
-    fn par(&mut self, lazos: &[Vec<V2>], de: (V2, V2), en: [f32; 4]) {
-        let mut o = Hoja { img: vec![0.0; ANCHO * ALTO] };
-        for l in lazos {
-            let mut uno = Hoja { img: vec![0.0; ANCHO * ALTO] };
-            uno.rellena(std::slice::from_ref(l), de, en);
-            for (a, b) in o.img.iter_mut().zip(&uno.img) {
-                *a = *a + b - 2.0 * *a * b;
-            }
-        }
-        for (a, b) in self.img.iter_mut().zip(&o.img) {
-            *a = a.max(*b);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -188,7 +131,7 @@ mod pruebas {
     #[test]
     fn cada_letrero_trae_sus_letras() {
         let t = textura();
-        for (n, p, lo, hi) in [("visitas", VISITAS, 0.03, 0.35), ("aviso", AVISO, 0.05, 0.40), ("alto", PARE, 0.15, 0.6), ("20", VEINTE, 0.12, 0.6)] {
+        for (n, p, lo, hi) in [("visitas", VISITAS, 0.03, 0.35), ("alto", PARE, 0.15, 0.6), ("20", VEINTE, 0.12, 0.6)] {
             let (x0, x1) = ((p[0] * ANCHO as f32) as usize, (p[2] * ANCHO as f32) as usize);
             let (y0, y1) = ((p[1] * ALTO as f32) as usize, (p[3] * ALTO as f32) as usize);
             let mut s = 0.0;

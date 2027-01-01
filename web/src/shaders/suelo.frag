@@ -1,10 +1,45 @@
 in vec3 vP;
 in vec3 vN;
-uniform vec4 uArbol;   // árbol grande: xz, radio de hojarasca
-uniform vec4 uVista;   // x: acercamiento de la brizna
 out vec4 o;
 
 float cubre(float d, float w) { return smoothstep(w, -w, d); }
+// Distancia a la línea más cercana de una serie que se repite cada `cada` metros.
+float serie(float s, float cada) { return (.5 - abs(fract(s / cada) - .5)) * cada; }
+
+// Un punto visto desde una calle: recorrido, distancia al eje con signo y cuánto se sale de sus puntas.
+vec3 enCalle(vec2 p, int f) {
+  vec4 c = uD[f];
+  vec2 u = c.zw - c.xy, q = p - c.xy;
+  float l = length(u), s = dot(q, u / l);
+  return vec3(s, (q.y * u.x - q.x * u.y) / l, max(-s, s - l));
+}
+// Cuánto le falta al punto para la recta en que el concreto de la calle termina; negativo si ya se pasó.
+float faltan(vec2 p, int f, float s) {
+  vec4 e = uD[s < .5 * length(uD[f].zw - uD[f].xy) ? f + 2 : f + 3];
+  // Sin normal, en esa punta no hay otra calle.
+  return dot(p - e.xy, e.zw) + 99. * step(dot(e.zw, e.zw), .5);
+}
+
+// De qué calle es el concreto en un punto. Devuelve su fila en el plano; en `vecina`, qué tan cerca está el punto de ser
+// de otra. Lejos de los cruces basta el mapa; en ellos se decide punto por punto, para que las uniones salgan derechas.
+int duena(vec2 p, vec4 A, out float vecina) {
+  ivec2 r = ivec2(uD[CALLES].xy);
+  int n = r.x + 4 * int(A.b + .5);
+  vecina = 9.;
+  if (A.a > 3.) return n;
+  // Entre la orilla y la esquina redonda manda la calle que llega: su concreto es el que dobla.
+  float mejor = 1e5, cede = A.r < .3 ? 5. : 0.;
+  for (int i = 0; i < r.y; i++) {
+    int f = r.x + i * 4;
+    vec3 k = enCalle(p, f);
+    vec4 m = uD[f + 1];
+    float v = length(vec2(max(k.z, 0.), k.y)) - m.x - m.y * cede;
+    if (k.z < 0. && abs(k.y) < m.x) v -= 50.;
+    if (faltan(p, f, k.x) < 0.) v += 500.;
+    if (v < mejor) { vecina = mejor - v; mejor = v; n = f; } else vecina = min(vecina, v - mejor);
+  }
+  return n;
+}
 
 // Potreros, caña y tierra arada alrededor de la residencial.
 vec3 campo(vec2 p, float px) {
@@ -59,16 +94,40 @@ void main() {
   float alto = hierba * .035 * cerca;
   float rug = .95, pav = 0.;
 
-  // Grava y hojarasca bajo el árbol grande, y el remate de grava al final de la calle norte.
-  float da = length(p - uArbol.xy);
-  float hojas = smoothstep(uArbol.z, uArbol.z * .45, da + (n3 - .5) * 6.) * adentro;
-  hojas = max(hojas, smoothstep(5.2, 3.4, length(p - vec2(136.8, -121.0)) + (n3 - .5) * 2.5));
+  // Grava y hojarasca bajo el árbol grande, y grava donde se parquea al final de la calle norte.
+  float hojas = 0.;
+  ivec2 lg = ivec2(uD[GRAVA].xy);
+  for (int i = 0; i < lg.y; i++) {
+    vec4 g = uD[lg.x + i];
+    hojas = max(hojas, smoothstep(g.z, g.z - g.w, length(p - g.xy) + (n3 - .5) * g.w * .7 + (n2 - .5) * 2.));
+  }
+  // La orilla no se difumina: se riega, piedra por piedra.
+  if (hojas > 0. && hojas < 1.) hojas = mix(hojas, smoothstep(.40, .60, hojas + (ru(p * 2.3).r - .5) * .9 + (ru(p * 5.9).g - .5) * .7), .85 * smoothstep(.10, .03, px));
+  hojas *= adentro;
   if (hojas > .003) {
     float pd = ru(p * 2.9).r * .5 + ru(p * 6.7 + .3).g * .5;
     vec3 grava = mix(vec3(.150, .122, .092), vec3(.315, .280, .232), smoothstep(.25, .75, pd));
     grava = mix(grava, vec3(.235, .150, .085), smoothstep(.62, .80, ru(p * .9 + .6).g) * .45);
     c = mix(c, grava * (.82 + .3 * n3), hojas * .88);
     alto = mix(alto, pd * .020 * cerca, hojas);
+  }
+
+  // Césped sintético entre la plaza y la primera grada.
+  if (A.g < 4.5 && A.g > -.1) {
+    vec2 g = enGradas(p);
+    float k = cubre(g.x - 8.25, .03) * cubre(g.y - .84, .004) * step(4.4, g.x);
+    if (k > 0.) { c = mix(c, vec3(.066, .158, .036) * (.66 + .62 * hierba), k); alto = mix(alto, hierba * .012 * cerca, k); hojas *= 1. - k; }
+  }
+
+  // Camino de tierra de la salida secundaria al bulevar.
+  if (adentro < 1. && p.x < -140. && p.y > 140.) {
+    ivec2 l = ivec2(uD[TIERRA].xy);
+    float e = 99.;
+    for (int i = 0; i < l.y; i++) e = min(e, seg(p, uD[l.x + i * 2].xy, uD[l.x + i * 2].zw) - uD[l.x + i * 2 + 1].x);
+    float k = cubre(e + (n3 - .5) * 2.4 + (n2 - .5) * 2., .7) * (1. - adentro);
+    vec3 v = mix(vec3(.300, .215, .140), vec3(.380, .290, .195), n2) * (.80 + .36 * n3);
+    c = mix(c, v * (1. - .16 * smoothstep(.5, .1, abs(abs(e + 3.4) - .9))), k);
+    alto *= 1. - k;
   }
 
   // Vías de afuera.
@@ -86,35 +145,48 @@ void main() {
     pav = k; rug = mix(rug, .75, k);
   }
 
-  // Calles de concreto con juntas, franja verde y acera.
+  // Calles de concreto con juntas, bordillo, franja verde y acera.
   float w = max(px, .012);
-  float enAcera = cubre(A.r - 2.35, w) * cubre(1.05 - A.r, w) * adentro * step(B.r, 1e4);
+  float enAcera = cubre(A.r - 2.35, w) * cubre(1.05 - A.r, w) * adentro;
   float calle = cubre(A.r, w);
-  float bord = cubre(A.r - .17, w) * (1. - calle);
+  float bord = cubre(A.r - .26, w) * adentro;
   float send = cubre(A.g, w);
-  vec2 dir = vec2(cos(A.b), sin(A.b));
-  float s = dot(p, dir), t = A.a;
   if (max(max(enAcera, calle), max(bord, send)) > .003) {
+    float vecina;
+    int f = duena(p, A, vecina);
+    vec3 k0 = enCalle(p, f);
+    vec4 m = uD[f + 1];
+    float s = k0.x, t = k0.y, junto = faltan(p, f, s);
+    // Donde la calle se corta derecho no hay bordillo ni acera que le den la vuelta.
+    float fin = s - m.z;
+    calle *= cubre(fin, w); bord *= cubre(fin + .02, w); enAcera *= cubre(fin + .7, w);
+
     vec3 gris1 = vec3(.420, .398, .352) * (.86 + .18 * n1 + .12 * n2);
-    // Calzada
-    float medio = abs(t) - A.r;                 // mitad del ancho de esta calle
-    vec2 losa = vec2(floor(s / 4.4), t > 0. ? 1. : 0.);
-    vec3 v = gris1 * (.93 + .14 * h12(losa + floor(A.b * 40.)));
-    float ej = min(abs(fract(s / 4.4) - .5) * -4.4 + 2.2, abs(t));
-    if (medio > 5.) ej = min(ej, abs(abs(t) - 3.));
-    float junta = cubre(ej - .014, max(px, .010)) * min(1., .030 / px) * step(A.r, -.02);
-    float rodada = smoothstep(.75, .0, abs(abs(abs(t) - medio * .5) - .78)) * .10;
+    // Calzada: losas de dos metros y medio a cada lado del eje. En los cruces, la calle que sigue de largo lleva su
+    // orilla marcada y la que llega empieza ahí.
+    const float LARGO = 2.45;
+    vec3 v = gris1 * (.93 + .14 * h12(vec2(floor(s / LARGO), t > 0. ? 1. : 0.) + float(f) * 7.3));
+    float ej = min(mix(9., serie(s, LARGO), smoothstep(.45, .5, junto)), abs(t));
+    if (m.x > 5.) ej = min(ej, abs(abs(t) - 3.));
+    ej = min(ej, abs(junto));
+    if (A.r < -.10 && m.y < 1.9 && (m.y < .5 || k0.z < -9.)) ej = min(ej, abs(m.x - abs(t)));
+    float junta = cubre(ej - .013, max(px, .010)) * min(1., .028 / px) * smoothstep(-.02, -.06, A.r);
+    float rodada = smoothstep(.75, .0, abs(abs(abs(t) - m.x * .5) - .78)) * .10 * step(2., A.a);
     float barrido = ru(vec2(s * 7.1, t * .13)).r;
     v *= (1. - rodada) * mix(1., .93 + .14 * barrido, cerca);
     v *= 1. - .09 * smoothstep(.62, .85, ru(p * .083 + .6).b);     // manchas
     v = mix(v, v * .36, junta * .85);
     v *= mix(1., .80, smoothstep(-.34, -.02, A.r));                 // cuneta
+    // Piedritas sueltas donde el concreto topa con la grava.
+    if (fin > -5.) v = mix(v, vec3(.20, .18, .155), step(.66, ru(p * 3.7).r) * smoothstep(-4., .3, fin + (n2 - .5) * 4.) * smoothstep(.05, .012, px) * .8);
     // Acera
     vec3 ac = vec3(.470, .450, .405) * (.88 + .2 * n2);
-    float ja = abs(fract(s / 1.5) - .5) * -1.5 + .75;
+    float ja = min(serie(s, 1.5), vecina * .7);
     ac *= 1. - .45 * cubre(ja - .008, max(px, .008)) * min(1., .02 / px);
-    ac *= .93 + .12 * h12(vec2(floor(s / 1.5), 5.));
-    vec3 bo = vec3(.500, .480, .435) * (.9 + .16 * n3) * mix(.62, 1., smoothstep(.0, .05, A.r));
+    ac *= .93 + .12 * h12(vec2(floor(s / 1.5), float(f)));
+    // Bordillo: baja hacia la calle, con una junta cada metro.
+    vec3 bo = vec3(.500, .480, .435) * (.9 + .16 * n3) * mix(.60, 1., smoothstep(.0, .04, A.r)) * mix(.88, 1.06, smoothstep(.06, .22, A.r));
+    bo *= 1. - .35 * cubre(serie(s, 1.) - .006, max(px, .006)) * min(1., .015 / px) * step(3., A.a);
     vec3 se = vec3(.520, .500, .455) * (.88 + .22 * n2);
     c = mix(c, ac, enAcera);
     c = mix(c, bo, bord);

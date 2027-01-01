@@ -37,15 +37,19 @@ fn main() {
     for (p, _) in altos() {
         println!(r##"<circle cx="{}" cy="{}" r="1.2" fill="#c00"/>"##, p.x, p.y);
     }
-    for (p, _) in rampas() {
-        println!(r##"<circle cx="{}" cy="{}" r="1.3" fill="#06c"/>"##, p.x, p.y);
+    for r in rampas() {
+        let p: Vec<V2> = r.iter().map(|q| q.0).collect();
+        println!(r##"<polyline points="{}" fill="none" stroke="#06c" stroke-width="1"/>"##, poli(&p));
     }
     for (p, r) in ARBOLES.iter().chain(std::iter::once(&(ARBOL, 18.0))) {
         println!(r##"<circle cx="{}" cy="{}" r="{r}" fill="#2c6b2f" fill-opacity=".45"/>"##, p.x, p.y);
     }
-    for p in [KIOSCO, PABELLON, JARDINERA, PLAZOLETA, PORTICO] {
+    for p in [KIOSCO, PABELLON, JARDINERA, PLAZA, PORTICO] {
         println!(r##"<circle cx="{}" cy="{}" r="3" fill="#c22"/>"##, p.x, p.y);
     }
+    let (lado, c, m) = SALIDA;
+    let u = (CONTORNO[lado + 1] - CONTORNO[lado]).norm() * m;
+    println!(r##"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="#1f4437" stroke-width="2.5"/>"##, (c - u).x, (c - u).y, (c + u).x, (c + u).y);
     println!("</svg>");
     eprintln!("{} parcelas, {} postes, {} rampas", parcelas().len(), postes().len(), rampas().len());
 }

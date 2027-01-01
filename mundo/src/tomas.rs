@@ -68,18 +68,19 @@ pub const TOMAS: [Toma; 8] = [
         maqueta: 0.0,
         via: v3(196.0, 17.0, -142.0),
         amigo: Amigo {
-            p: v3(200.45, GRADAS[0].1, -21.55),
+            p: v3(200.45, GRADAS[0].h, -21.55),
             giro: Some(2.55),
             gesto: Gesto::Sentado,
-            vertical: v3(200.45, GRADAS[0].1, -21.55),
+            vertical: v3(200.45, GRADAS[0].h, -21.55),
             suelo: v2(200.45, -21.55),
         },
         dice: "Desde estas gradas se ve todo el parque.",
     },
     Toma {
-        ojo: v3(121.0, 8.2, -131.0),
-        mira: v3(171.3, 1.8, -98.3),
-        fov: 46.0,
+        // Sobre el final de la calle norte: se ve dónde se parquea, el kiosco grande y los juegos, sin el poste de por medio.
+        ojo: v3(123.2, 9.0, -123.2),
+        mira: v3(171.3, 1.4, -104.8),
+        fov: 48.0,
         lado: 1.0,
         maqueta: 0.35,
         via: v3(110.0, 170.0, -60.0),
@@ -123,7 +124,7 @@ pub const TOMAS: [Toma; 8] = [
         lado: -1.0,
         maqueta: 0.0,
         via: v3(170.0, 74.0, -150.0),
-        amigo: amigo(v3(198.1, 0.0, -32.6), v3(200.45, GRADAS[0].1, -21.55), Gesto::Quieto),
+        amigo: amigo(v3(198.1, 0.19, -32.6), v3(200.45, GRADAS[0].h, -21.55), Gesto::Quieto),
         dice: "¿Tiene dudas? Escríbanos, con gusto.",
     },
     // Los lotes de la calle norte, entre la calle y el muro.

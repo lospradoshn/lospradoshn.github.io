@@ -8,7 +8,7 @@
   --texto: "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", system-ui, sans-serif;
 }
 * { box-sizing: border-box; min-width: 0; }
-html { scroll-padding-top: 40vh; -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: #9fb6c4; color: var(--rotulo); font: 17px/1.6 var(--texto); overflow-x: clip; }
 h1, h2, p, dl, dd, figure { margin: 0; }
 a { color: inherit; text-underline-offset: 3px; }
@@ -61,10 +61,12 @@ h2 { font: 400 clamp(33px, 3.3vw, 46px)/1.08 Prados, Georgia, serif; text-wrap: 
 /* ---- recorrido: cada tramo deja su losa quieta mientras la cámara se acomoda */
 #contenido { position: relative; z-index: 2; pointer-events: none; }
 #contenido .losa, #contenido a, #contenido button { pointer-events: auto; }
-.tramo { min-height: 190vh; min-height: 190svh; padding: 0 var(--borde); display: flex; flex-direction: column; justify-content: center; }
+/* Cada sección descansa cuando su centro queda al centro de la pantalla: los enlaces deben parar ahí, no donde empieza. */
+.tramo { min-height: 190vh; min-height: 190svh; scroll-margin-top: -45svh; padding: 0 var(--borde); display: flex; flex-direction: column; justify-content: center; }
+.tramo:focus { outline: none; }
 .tramo > .losa { position: sticky; top: 50vh; translate: 0 -50%; margin: 50vh 0 26vh; }
 .tramo.der > .losa { align-self: flex-end; }
-#comunidad { min-height: 160svh; }
+#comunidad { min-height: 160svh; scroll-margin-top: -30svh; }
 #comunidad > .losa { margin-bottom: 0; width: min(36rem, 100%); padding-block: 34px 24px; }
 #comunidad h2 { font-size: clamp(30px, 2.7vw, 38px); }
 
@@ -85,7 +87,7 @@ h2 { font: 400 clamp(33px, 3.3vw, 46px)/1.08 Prados, Georgia, serif; text-wrap: 
 .acepta label { cursor: pointer; }
 #interes .botones { margin-top: 16px; }
 #interes .nota { margin-top: 12px; }
-.inicio { min-height: 150svh; justify-content: flex-start; padding-top: clamp(84px, 12svh, 150px); }
+.inicio { min-height: 150svh; scroll-margin-top: 0; justify-content: flex-start; padding-top: clamp(84px, 12svh, 150px); }
 #titular { font: 400 clamp(19px, 2.1vw, 32px)/1 Prados, Georgia, serif; letter-spacing: .30em; text-shadow: 0 2px 18px rgb(12 24 40 / .45); }
 #titular .sobre { display: block; padding-left: .2em; }
 #titular .visual { display: block; margin-top: 1.1rem; width: min(64vw, 1080px); line-height: 0; }
@@ -178,11 +180,11 @@ progress::-moz-progress-bar { background: var(--poste); }
   #cabecera .rotulo { height: 22px; }
   .tramo > .losa { position: sticky; top: auto; bottom: 84px; translate: none; margin: 70svh 0 84px; padding: 36px 24px 26px; }
   .tramo.der > .losa { align-self: flex-start; }
-  .tramo { min-height: 175svh; justify-content: flex-end; }
+  .tramo { min-height: 175svh; scroll-margin-top: -37.5svh; justify-content: flex-end; }
   #comunidad > .losa { position: relative; bottom: auto; margin: 70svh 0 92px; }
   .par { grid-template-columns: 1fr; gap: 0; }
   .llenando:not(.paseando) #mandos { display: none; }
-  .inicio { padding-top: 92px; }
+  .inicio { padding-top: 92px; scroll-margin-top: 0; }
   .inicio > .losa { bottom: 84px; margin: auto 0 84px; }
   #titular .visual { width: calc(100vw - 2 * var(--borde)); margin-top: .8rem; }
   /* La cabecera ya trae el botón del portal: aquí se libera lugar para ver la maqueta. */
@@ -199,7 +201,7 @@ progress::-moz-progress-bar { background: var(--poste); }
 @media (max-height: 700px) { #comunidad > .losa { position: relative; top: auto; translate: none; margin: 70svh 0 0; } }
 @media (max-height: 560px) and (orientation: landscape) { .losa { padding: 28px 24px 20px; } h2 { font-size: 28px; } .entrada { font-size: 17px; } }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
-.sin-maqueta .tramo { min-height: auto; padding-block: 48px; } 
+.sin-maqueta .tramo, .sin-maqueta #comunidad { min-height: auto; padding-block: 48px; scroll-margin-top: 76px; }
 .sin-maqueta .tramo > .losa { position: relative; top: auto; bottom: auto; translate: none; margin: 0; }
 .sin-maqueta .inicio { min-height: 100svh; }
 .sin-maqueta .inicio > .losa { margin-top: auto; }

@@ -34,6 +34,7 @@ uniform sampler2D uRuido;
 #define LLUVIA uHSol.w
 #define MOJADO uCielo.w
 const float TAU = 6.28318530718;
+const vec2 PLAZA = vec2(206.5, -27.5), GRANDE = vec2(190., -11.);  // la plaza redonda y el árbol grande
 
 float sat(float x) { return clamp(x, 0., 1.); }
 vec3 lin(vec3 c) { return c * (c * (c * .305306011 + .682171111) + .012522878); }
