@@ -65,6 +65,11 @@ pub struct App {
     lienzo: HtmlCanvasElement,
     partes: Partes,
     antes: f64,
+    /// Cada cuánto late la pantalla, en milisegundos, y cuándo fue el último latido.
+    late: f64,
+    latido: f64,
+    /// La última vez que la persona movió, tocó o bajó algo.
+    activa: f64,
     pub t: f32,
     /// Posición de scroll en que cada sección queda centrada, y en la que la dejan los enlaces.
     anclas: Vec<f32>,
@@ -123,6 +128,17 @@ pub fn dice_hora(h: f32) -> String {
     format!("{h12}:{m:02}\u{a0}{}\u{a0}m.", if h < 12 { "a." } else { "p." })
 }
 
+/// Cuántos puntos dibujar según la pantalla, la calidad y la fluidez.
+pub fn medidas(lienzo: &HtmlCanvasElement, calidad: &Calidad, escala: f32) -> Option<(i32, i32)> {
+    let (w, h) = (lienzo.client_width() as f32, lienzo.client_height() as f32);
+    if w < 1.0 || h < 1.0 {
+        return None;
+    }
+    let dpr = (ventana().device_pixel_ratio() as f32).min(2.0);
+    let k = dpr.min((calidad.puntos * 1.0e6 / (w * h)).sqrt()) * escala;
+    Some(((w * k) as i32, (h * k) as i32))
+}
+
 impl App {
     pub fn new(e: Escena, lienzo: HtmlCanvasElement) -> App {
         let partes = Partes {
@@ -147,6 +163,9 @@ impl App {
             lienzo,
             partes,
             antes: reloj(),
+            late: 16.7,
+            latido: reloj(),
+            activa: reloj(),
             t: 0.0,
             anclas: Vec::new(),
             paradas: Vec::new(),
@@ -396,20 +415,15 @@ impl App {
 
     // ------------------------------------------------------------ cuadro
 
-    /// Tamaño del lienzo según la pantalla, la calidad y la fluidez.
+    /// Ajusta el lienzo si cambió la pantalla o la fluidez.
     fn tamano(&mut self) {
-        let (w, h) = (self.lienzo.client_width() as f32, self.lienzo.client_height() as f32);
-        if w < 1.0 || h < 1.0 {
-            return;
-        }
-        let dpr = (ventana().device_pixel_ratio() as f32).min(2.0);
-        let tope = (self.e.calidad.puntos * 1.0e6 / (w * h)).sqrt();
-        let k = dpr.min(tope) * self.ritmo.escala;
-        let (nw, nh) = ((w * k) as i32, (h * k) as i32);
+        let Some((nw, nh)) = medidas(&self.lienzo, &self.e.calidad, self.ritmo.escala) else { return };
         // En celulares la barra del navegador cambia la altura a cada rato: se ignoran cambios chicos.
         if (nw - self.e.ancho).abs() > 2 || (nh - self.e.alto).abs() > (nh / 40).max(2) {
-            self.lienzo.set_width(nw as u32);
-            self.lienzo.set_height(nh as u32);
+            if (self.lienzo.width(), self.lienzo.height()) != (nw as u32, nh as u32) {
+                self.lienzo.set_width(nw as u32);
+                self.lienzo.set_height(nh as u32);
+            }
             self.e.tamano(nw, nh);
         }
     }
@@ -551,12 +565,28 @@ impl App {
         1.0 - suave(-6.5, 1.5, cielo::sol(self.ms).alto)
     }
 
+    /// La persona hizo algo: la maqueta se dibuja con toda la fluidez.
+    pub fn despabila(&mut self) {
+        self.activa = reloj();
+    }
+
+    /// ¿Toca dibujar en este latido de la pantalla? Si nadie mueve nada, bastan treinta cuadros por segundo: el viento y
+    /// las nubes se ven igual y el equipo gasta la mitad. Y en pantallas muy rápidas, uno de cada dos latidos.
+    pub fn toca(&mut self, ahora: f64) -> bool {
+        self.late += ((ahora - self.latido).clamp(4.0, 34.0) - self.late) * 0.05;
+        self.latido = ahora;
+        let quieta = self.paseo.is_none() && self.enlace.is_none() && self.cardumen.is_none() && self.sola.is_none() && (self.p_meta() - self.p).abs() < 0.002;
+        let cada = if quieta && ahora - self.activa > 2500.0 { 33.3 } else { 13.3 };
+        self.fija.is_some() || self.p_fijo.is_some() || ahora - self.antes > cada - self.late * 0.5
+    }
+
     pub fn cuadro(&mut self, ahora: f64) {
         let real = ahora - self.antes;
         self.antes = ahora;
         let dt = (real * 0.001).clamp(0.0, 0.1) as f32;
         self.t += dt;
-        if self.fija.is_none() && self.p_fijo.is_none() {
+        // En reposo los cuadros van despacio a propósito: no dicen nada de la fluidez.
+        if self.fija.is_none() && self.p_fijo.is_none() && (ahora - self.activa < 2000.0 || self.paseo.is_some()) {
             self.mide_ritmo(real);
         }
         self.tamano();

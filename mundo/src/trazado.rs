@@ -739,7 +739,12 @@ impl Parcela {
 
 /// Reparte parcelas de 12 m de frente a los lados de cada calle, donde caben. Las que dan al muro llegan hasta él:
 /// si ahí queda menos fondo, la parcela se acorta.
-pub fn parcelas() -> Vec<Parcela> {
+pub fn parcelas() -> &'static [Parcela] {
+    static P: LazyLock<Vec<Parcela>> = LazyLock::new(reparte);
+    &P
+}
+
+fn reparte() -> Vec<Parcela> {
     let mut v: Vec<Parcela> = Vec::new();
     let mut az = Azar::new(1804);
     // La entrada (tramo 2) no lleva parcelas.
@@ -755,8 +760,12 @@ pub fn parcelas() -> Vec<Parcela> {
                 let cabe = (0..6).find_map(|i| {
                     let fondo = FONDO - i as f32 * 1.2;
                     let p = Parcela { centro: s.a + u * t + n * (s.m + ACERA + fondo * 0.5), frente: -n, ancho, fondo, semilla: 0, orden: 0.0 };
-                    let libre = p.puntos(0.0).iter().all(|q| dist_calle(*q) > ACERA - 0.35 && !en_parque(*q)) && p.puntos(-0.3).iter().all(|q| dentro(*q, &CONTORNO));
-                    (libre && !v.iter().any(|o| o.choca(&p))).then_some(p)
+                    // De lo más rápido de revisar a lo más lento.
+                    let libre = p.puntos(-0.3).iter().all(|q| dentro(*q, &CONTORNO))
+                        && !v.iter().any(|o| o.choca(&p))
+                        && p.puntos(0.0).iter().all(|q| !en_parque(*q))
+                        && p.puntos(0.0).iter().all(|q| dist_calle(*q) > ACERA - 0.35);
+                    libre.then_some(p)
                 });
                 if let Some(p) = cabe {
                     v.push(Parcela { semilla: az.u32() as u64, orden: az.f(), ..p });

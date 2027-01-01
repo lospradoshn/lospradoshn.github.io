@@ -85,7 +85,7 @@ pub struct Terreno {
 
 impl Default for Terreno {
     fn default() -> Self {
-        let mut casas = parcelas();
+        let mut casas = parcelas().to_vec();
         casas.retain(casas::habitable);
         Terreno { redondos: redondos(), muros: muros(), casas }
     }

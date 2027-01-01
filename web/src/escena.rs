@@ -122,7 +122,7 @@ const PLANO: usize = 640;
 /// Un paso del armado: lo que se le dice a la persona y lo que se hace.
 pub type Paso = (&'static str, fn(&mut Escena));
 
-pub const PASOS: [Paso; 11] = [
+pub const PASOS: [Paso; 13] = [
     ("Mezclando colores", Escena::paso_texturas),
     ("Trazando las calles", Escena::paso_suelo),
     ("Levantando la montaña", Escena::paso_montes),
@@ -133,6 +133,8 @@ pub const PASOS: [Paso; 11] = [
     ("Armando los parques", Escena::paso_parque),
     ("Levantando el muro", Escena::paso_muro),
     ("Despertando a Praditos", Escena::paso_praditos),
+    ("Poniéndole la gorra", Escena::paso_praditos),
+    ("Peinándole la cola", Escena::paso_praditos),
     ("Encendiendo las luces", Escena::paso_mapa),
 ];
 
@@ -157,6 +159,8 @@ pub struct Escena {
     peces: Option<Dibujo>,
     aves: Option<Dibujo>,
     praditos: Vec<Dibujo>,
+    /// Sus piezas mientras se arma, cada una con su lugar, y cuántas tandas van.
+    piezas: (usize, Vec<(usize, Dibujo)>),
     anima: Animacion,
     /// Cuánto se dobla la cola en este cuadro.
     cola: [f32; 2],
@@ -347,6 +351,7 @@ impl Escena {
             peces: None,
             aves: None,
             praditos: Vec::new(),
+            piezas: (0, Vec::new()),
             anima: Animacion::default(),
             cola: [0.0; 2],
             hoja_vuelo: None,
@@ -416,7 +421,13 @@ impl Escena {
         self.texturas.push(textura_8(gl, 5, w, h, Gl::R8, Gl::RED, &rotulo::textura(w as usize, h as usize), Gl::CLAMP_TO_EDGE, self.anis));
         let (w, h) = (letreros::ANCHO as i32, letreros::ALTO as i32);
         self.texturas.push(textura_8(gl, 11, w, h, Gl::R8, Gl::RED, &letreros::textura(), Gl::CLAMP_TO_EDGE, self.anis));
-        self.texturas.push(aviso::textura(gl, 12, self.anis));
+        // El aviso de la jardinera solo se lee de cerca: se escribe cuando la página ya está lista.
+        self.texturas.push(textura_8(gl, 12, 1, 1, Gl::R8, Gl::RED, &[0], Gl::CLAMP_TO_EDGE, 1.0));
+    }
+
+    pub fn paso_aviso(&mut self) {
+        let t = aviso::textura(&self.gl, 12, self.anis);
+        self.texturas.push(t);
     }
 
     fn paso_suelo(&mut self) {
@@ -595,9 +606,16 @@ impl Escena {
     }
 
     fn paso_praditos(&mut self) {
-        let m = praditos::modelo(if self.calidad.hojas > 0.5 { 1.0 } else { 0.7 });
         let una = [copia(&M4::ID, [1.0; 3], 0.0)];
-        self.praditos = m.iter().map(|p| sube_malla(&self.gl, p, &una)).collect();
+        let m = praditos::tanda(self.piezas.0, if self.calidad.hojas > 0.5 { 1.0 } else { 0.7 });
+        self.piezas.1.extend(m.iter().map(|(i, p)| (*i, sube_malla(&self.gl, p, &una))));
+        self.piezas.0 += 1;
+        if self.piezas.0 < praditos::TANDAS {
+            return;
+        }
+        let mut v = std::mem::take(&mut self.piezas.1);
+        v.sort_by_key(|p| p.0);
+        self.praditos = v.into_iter().map(|p| p.1).collect();
         self.hoja_vuelo = Some(sube_malla(&self.gl, &vida::paracaidas(), &una));
         self.semilla = Some(sube_malla(&self.gl, &vida::semilla(), &[una[0]; 7]));
     }

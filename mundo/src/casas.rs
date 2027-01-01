@@ -493,7 +493,7 @@ pub fn habitable(p: &Parcela) -> bool {
 /// Todo el barrio: casas por zonas de 90 m, ordenadas para que las que aparecen primero queden primero.
 pub fn barrio() -> Barrio {
     let mut b = Barrio::default();
-    let mut lotes = parcelas();
+    let mut lotes = parcelas().to_vec();
     lotes.retain(habitable);
     lotes.sort_by(|a, c| a.orden.total_cmp(&c.orden));
     let mut zonas: std::collections::BTreeMap<(i32, i32), Malla> = Default::default();

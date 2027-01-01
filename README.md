@@ -4,7 +4,7 @@ Página pública de Residencial Los Prados (El Progreso, Yoro, Honduras), para `
 
 Todo está hecho en Rust: la maqueta, la tipografía de los títulos, los sonidos y el programa que arma la página. No hay fotos, modelos ni fuentes descargadas. El sitio completo pesa unos 500 KB comprimido.
 
-**Estado:** borrador en revisión. No se publica hasta que la administración lo indique.
+**En vivo** en <https://lospradoshn.com>. Los cambios se publican solo cuando la administración lo indica.
 
 ## Verlo en su computadora
 
@@ -77,12 +77,9 @@ Hay tres cuentas que se repiten en Rust y en los sombreadores, y deben cambiarse
 
 ## Publicar
 
-Solo con la autorización de la administración:
+El sitio vive en GitHub Pages. Subir un cambio a `main` solo lo prueba; no lo publica. Para que salga en vivo, con la autorización de la administración: *Actions → Publicar → Run workflow*. Tarda unos tres minutos.
 
-1. Volver público el repositorio (GitHub Pages gratuito lo exige).
-2. *Settings → Pages → Source:* GitHub Actions, y en *Custom domain* escribir `lospradoshn.com`.
-3. *Actions → Publicar → Run workflow.*
-4. En el DNS del dominio, cambiar solo la raíz y `www`. **El registro `gateguard` no se toca.**
+El dominio se administra en Squarespace: la raíz lleva las cuatro direcciones de GitHub Pages (de 185.199.108.153 a 185.199.111.153) y `www` apunta a `lospradoshn.github.io`. **El registro `gateguard` y los demás no se tocan.**
 
 ---
 

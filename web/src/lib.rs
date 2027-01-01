@@ -78,6 +78,11 @@ fn prepara() -> Result<(), JsValue> {
     js_sys::Reflect::set(&op, &"powerPreference".into(), &"high-performance".into())?;
     let gl: gl::Gl = lienzo.get_context_with_context_options("webgl2", &op)?.ok_or("el navegador no tiene WebGL2")?.dyn_into()?;
     let q = calidad(&gl);
+    // El tamaño final desde el principio: cambiarlo después, con la tarjeta ocupada, detiene la página.
+    if let Some((w, h)) = medidas(&lienzo, &q, 1.0) {
+        lienzo.set_width(w as u32);
+        lienzo.set_height(h as u32);
+    }
     let escena = Escena::new(gl, q)?;
     escucha(&lienzo, "webglcontextlost", |e: Event| {
         e.prevent_default();
@@ -117,13 +122,24 @@ fn paso(mut e: Escena, lienzo: HtmlCanvasElement, i: usize) {
 fn lista(e: Escena, lienzo: HtmlCanvasElement) {
     let mut a = App::new(e, lienzo);
     let fijo = direccion(&mut a);
+    if fijo > 0 {
+        a.e.paso_aviso();
+    }
     APP.with(|x| x.replace(Some(a)));
+    if fijo == 0 {
+        luego(2500, || {
+            con(|a| a.e.paso_aviso());
+        });
+    }
     eventos();
     llega_con_seccion();
     pide_clima();
     let mut n = 0;
     CICLO.with(|c| {
         c.replace(Some(Closure::new(move |t: f64| {
+            if con(|a| a.toca(t)) == Some(false) {
+                return siguiente();
+            }
             con(|a| a.cuadro(t));
             n += 1;
             if n == 2 {
@@ -411,9 +427,10 @@ fn eventos() {
     escucha(&id("ojo"), "click", |_: Event| {
         con(|a| a.a_solas(a.sola.is_none()));
     });
-    for t in ["pointermove", "pointerdown", "keydown"] {
+    for t in ["pointermove", "pointerdown", "keydown", "scroll", "input"] {
         escucha(&w, t, |_: Event| {
             con(|a| {
+                a.despabila();
                 if a.sola.is_some() {
                     a.despierta();
                 }

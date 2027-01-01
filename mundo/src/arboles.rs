@@ -55,36 +55,54 @@ struct Nodo {
     r: f32,
 }
 
-/// Rejilla para encontrar rápido el nodo más cercano a un punto.
-struct Rejilla {
+/// Casillas del tamaño de la distancia mínima entre dos ramas, para saber rápido si ya hay una muy cerca. Se reparten en
+/// una cantidad fija de cubetas: si dos casillas caen en la misma no importa, porque siempre se mide la distancia.
+struct Casillas {
     lado: f32,
-    celdas: std::collections::HashMap<(i32, i32, i32), Vec<u32>>,
+    cubetas: Vec<Vec<V3>>,
 }
 
-impl Rejilla {
-    fn clave(&self, p: V3) -> (i32, i32, i32) {
-        ((p.x / self.lado).floor() as i32, (p.y / self.lado).floor() as i32, (p.z / self.lado).floor() as i32)
+impl Casillas {
+    fn new(lado: f32) -> Casillas {
+        Casillas { lado, cubetas: vec![Vec::new(); 4096] }
     }
-    fn pon(&mut self, p: V3, i: u32) {
-        self.celdas.entry(self.clave(p)).or_default().push(i);
+    fn casilla(&self, p: V3) -> [i32; 3] {
+        [p.x, p.y, p.z].map(|v| (v / self.lado).floor() as i32)
     }
-    fn cerca(&self, p: V3, nodos: &[Nodo]) -> Option<(u32, f32)> {
-        let (x, y, z) = self.clave(p);
-        let mut mejor: Option<(u32, f32)> = None;
-        for i in -1..=1 {
-            for j in -1..=1 {
-                for k in -1..=1 {
-                    for &n in self.celdas.get(&(x + i, y + j, z + k)).into_iter().flatten() {
-                        let d = (nodos[n as usize].p - p).len2();
-                        if mejor.is_none_or(|m| d < m.1) {
-                            mejor = Some((n, d));
-                        }
-                    }
-                }
+    fn cubeta([x, y, z]: [i32; 3]) -> usize {
+        (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663) ^ z.wrapping_mul(83_492_791)) as usize & 4095
+    }
+    fn pon(&mut self, p: V3) {
+        let i = Casillas::cubeta(self.casilla(p));
+        self.cubetas[i].push(p);
+    }
+    /// ¿Hay algo a menos de un lado de distancia?
+    fn hay(&self, p: V3) -> bool {
+        let [x, y, z] = self.casilla(p);
+        (-1..=1)
+            .any(|i| (-1..=1).any(|j| (-1..=1).any(|k| self.cubetas[Casillas::cubeta([x + i, y + j, z + k])].iter().any(|q| (*q - p).len2() < self.lado * self.lado))))
+    }
+}
+
+/// Un punto de luz: dónde está, cuál es la rama más cercana y a qué distancia (al cuadrado).
+struct Luz {
+    p: V3,
+    rama: usize,
+    d2: f32,
+}
+
+/// Las ramas ya crecidas no se mueven: cada punto de luz recuerda la suya y solo se compara con las nuevas.
+fn compara(luz: &mut [Luz], nodos: &[Nodo], vistos: &mut usize) {
+    let nuevas: Vec<V3> = nodos[*vistos..].iter().map(|n| n.p).collect();
+    for l in luz {
+        for (i, q) in nuevas.iter().enumerate() {
+            let d2 = (*q - l.p).len2();
+            if d2 < l.d2 {
+                (l.rama, l.d2) = (*vistos + i, d2);
             }
         }
-        mejor.filter(|m| m.1 < self.lado * self.lado)
     }
+    *vistos = nodos.len();
 }
 
 pub fn crece(e: &Especie) -> Arbol {
@@ -117,7 +135,7 @@ pub fn crece(e: &Especie) -> Arbol {
 
     // Tronco hasta donde empieza la copa.
     let mut nodos: Vec<Nodo> = vec![Nodo { p: V3::CERO, padre: usize::MAX, hijos: 0, r: 0.0 }];
-    let mut rej = Rejilla { lado: alcance, celdas: Default::default() };
+    let mut juntas = Casillas::new(e.paso * 0.35);
     let ladeo = v3(az.en(-0.07, 0.07), 0.0, az.en(-0.07, 0.07));
     let mut p = V3::CERO;
     while p.y < e.fuste {
@@ -125,43 +143,47 @@ pub fn crece(e: &Especie) -> Arbol {
         p += d * e.paso;
         nodos.push(Nodo { p, padre: nodos.len() - 1, hijos: 0, r: 0.0 });
     }
-    for (i, n) in nodos.iter().enumerate().skip(nodos.len().saturating_sub(3)) {
-        rej.pon(n.p, i as u32);
-    }
+    // Solo la punta del tronco echa ramas.
+    let mut vistos = nodos.len().saturating_sub(3);
+    nodos[vistos..].iter().for_each(|n| juntas.pon(n.p));
+    let mut luz: Vec<Luz> = luz.into_iter().map(|p| Luz { p, rama: 0, d2: f32::MAX }).collect();
+    compara(&mut luz, &nodos, &mut vistos);
 
     // Cada punto de luz jala a la rama más cercana; al llegar, se apaga.
     for vuelta in 0..260 {
-        let mut jalon: std::collections::BTreeMap<u32, V3> = Default::default();
-        for l in &luz {
-            if let Some((i, _)) = rej.cerca(*l, &nodos) {
-                *jalon.entry(i).or_insert(V3::CERO) += (*l - nodos[i as usize].p).norm();
-            }
+        let mut jalon: Vec<(u32, V3)> = vec![(0, V3::CERO); nodos.len()];
+        for l in luz.iter().filter(|l| l.d2 < alcance * alcance) {
+            let j = &mut jalon[l.rama];
+            j.0 += 1;
+            j.1 += (l.p - nodos[l.rama].p).norm();
         }
-        if jalon.is_empty() {
+        if jalon.iter().all(|j| j.0 == 0) {
             // Todavía no alcanza la copa: sigue hacia el centro.
             if vuelta < 40 && !luz.is_empty() {
                 let u = nodos.len() - 1;
                 let q = nodos[u].p + (centro - nodos[u].p + v3(0.0, 0.5, 0.0)).norm() * e.paso;
                 nodos.push(Nodo { p: q, padre: u, hijos: 0, r: 0.0 });
-                rej.pon(q, u as u32 + 1);
+                juntas.pon(q);
+                compara(&mut luz, &nodos, &mut vistos);
                 continue;
             }
             break;
         }
         let antes = nodos.len();
-        for (i, d) in jalon {
-            let o = nodos[i as usize].p;
-            let atras = if nodos[i as usize].padre != usize::MAX { (o - nodos[nodos[i as usize].padre].p).norm() } else { V3::ARRIBA };
+        for (i, (_, d)) in jalon.into_iter().enumerate().filter(|(_, j)| j.0 > 0) {
+            let o = nodos[i].p;
+            let atras = if nodos[i].padre != usize::MAX { (o - nodos[nodos[i].padre].p).norm() } else { V3::ARRIBA };
             let dir = (d.norm() + atras * 0.45 + az.dir() * 0.22).norm();
             let q = o + dir * e.paso;
-            if nodos[i as usize].hijos >= 3 || rej.cerca(q, &nodos).is_some_and(|m| m.1 < (e.paso * 0.35).powi(2)) {
+            if nodos[i].hijos >= 3 || juntas.hay(q) {
                 continue;
             }
-            nodos[i as usize].hijos += 1;
-            nodos.push(Nodo { p: q, padre: i as usize, hijos: 0, r: 0.0 });
-            rej.pon(q, nodos.len() as u32 - 1);
+            nodos[i].hijos += 1;
+            nodos.push(Nodo { p: q, padre: i, hijos: 0, r: 0.0 });
+            juntas.pon(q);
         }
-        luz.retain(|l| rej.cerca(*l, &nodos).is_none_or(|m| m.1 > muerte * muerte));
+        compara(&mut luz, &nodos, &mut vistos);
+        luz.retain(|l| l.d2 > muerte * muerte);
         if nodos.len() == antes || nodos.len() > 14_000 {
             break;
         }

@@ -64,7 +64,10 @@ fn dibuja() -> Result<HtmlCanvasElement, JsValue> {
     let c: HtmlCanvasElement = doc().create_element("canvas")?.dyn_into()?;
     c.set_width(ANCHO as u32);
     c.set_height(ALTO as u32);
-    let g: CanvasRenderingContext2d = c.get_context("2d")?.ok_or("sin lienzo 2D")?.dyn_into()?;
+    // Se va a leer una sola vez: que no pase por la tarjeta gráfica, que obliga a esperarla.
+    let op = js_sys::Object::new();
+    js_sys::Reflect::set(&op, &"willReadFrequently".into(), &true.into())?;
+    let g: CanvasRenderingContext2d = c.get_context_with_context_options("2d", &op)?.ok_or("sin lienzo 2D")?.dyn_into()?;
     g.set_fill_style_str("#000");
     g.fill_rect(0.0, 0.0, ANCHO, ALTO);
     g.set_fill_style_str("#fff");

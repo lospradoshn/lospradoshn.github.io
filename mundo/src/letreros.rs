@@ -21,20 +21,16 @@ impl Hoja {
     fn rellena(&mut self, lazos: &[Vec<V2>], de: (V2, V2), en: [f32; 4]) {
         let (x0, y0, x1, y1) = (en[0] * ANCHO as f32, en[1] * ALTO as f32, en[2] * ANCHO as f32, en[3] * ALTO as f32);
         let f = |p: V2| v2(x0 + (p.x - de.0.x) / (de.1.x - de.0.x) * (x1 - x0), y0 + (p.y - de.0.y) / (de.1.y - de.0.y) * (y1 - y0));
-        let lazos: Vec<Vec<V2>> = lazos.iter().map(|l| l.iter().map(|p| f(*p)).collect()).collect();
+        let lados: Vec<(V2, V2)> = lazos.iter().flat_map(|l| (0..l.len()).map(|i| (f(l[i]), f(l[(i + 1) % l.len()])))).collect();
         const N: usize = 4;
         for y in y0.max(0.0) as usize..(y1.ceil() as usize).min(ALTO) {
             for s in 0..N {
                 let v = y as f32 + (s as f32 + 0.5) / N as f32;
-                let mut cruces: Vec<(f32, i32)> = Vec::new();
-                for l in &lazos {
-                    for i in 0..l.len() {
-                        let (a, b) = (l[i], l[(i + 1) % l.len()]);
-                        if (a.y > v) != (b.y > v) {
-                            cruces.push((a.x + (b.x - a.x) * (v - a.y) / (b.y - a.y), if b.y > a.y { 1 } else { -1 }));
-                        }
-                    }
-                }
+                let mut cruces: Vec<(f32, i32)> = lados
+                    .iter()
+                    .filter(|(a, b)| (a.y > v) != (b.y > v))
+                    .map(|(a, b)| (a.x + (b.x - a.x) * (v - a.y) / (b.y - a.y), if b.y > a.y { 1 } else { -1 }))
+                    .collect();
                 cruces.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut giro = 0;
                 for w in cruces.windows(2) {

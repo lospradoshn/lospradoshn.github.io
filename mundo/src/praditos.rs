@@ -354,7 +354,18 @@ fn parpados() -> Malla {
 }
 
 /// Mallas de cada parte, cada una con su articulación en el origen.
+/// Se esculpe en tres tandas (cuerpo, cabeza y cola), para no detener la página todo de una vez.
+pub const TANDAS: usize = 3;
+
 pub fn modelo(detalle: f32) -> [Malla; PARTES] {
+    let mut v: Vec<(usize, Malla)> = (0..TANDAS).flat_map(|n| tanda(n, detalle)).collect();
+    v.sort_by_key(|p| p.0);
+    let mut v = v.into_iter().map(|p| p.1);
+    std::array::from_fn(|_| v.next().unwrap())
+}
+
+/// Las piezas de una tanda, cada una con su lugar en el modelo.
+pub fn tanda(n: usize, detalle: f32) -> Vec<(usize, Malla)> {
     let k = pinta(PELO, 0.88, Mat::Pelo);
     let e = 0.0125 / detalle;
     let hacia = |c: V3, g: fn(V3) -> F| move |p: V3| g(p + c);
@@ -369,18 +380,25 @@ pub fn modelo(detalle: f32) -> [Malla; PARTES] {
         }
         o
     };
-    let t = esculpe(v3(-0.25, 0.05, -0.22), v3(0.25, 0.66, 0.24), e, k, &torso);
-    let c = esculpe(v3(-0.29, 0.62, -0.24) - CUELLO, v3(0.29, 1.13, 0.34) - CUELLO, e * 0.80, k, &hacia(CUELLO, cabeza));
-    let mut r = esculpe(v3(-0.22, 0.05, -0.70) - RABO, v3(0.22, 1.10, 0.0) - RABO, e * 1.15, k, &hacia(RABO, cola));
-    // La cola guarda qué tan lejos está cada punto de la base, para doblarla.
-    for v in &mut r.v {
-        v.uv[0] = sat(v.p[1] / 0.75);
-        v.uv[1] = 9.0;
+    match n {
+        0 => {
+            let t = esculpe(v3(-0.25, 0.05, -0.22), v3(0.25, 0.66, 0.24), e, k, &torso);
+            let b = esculpe(v3(-0.09, -0.31, -0.08), v3(0.11, 0.07, 0.12), e * 0.72, k, &brazo);
+            let q = esculpe(v3(-0.11, -0.21, -0.12), v3(0.13, 0.11, 0.22), e, k, &pierna);
+            let (bi, qi) = (espejo(&b), espejo(&q));
+            vec![(0, t), (3, b), (4, bi), (5, q), (6, qi), (7, ojos()), (8, parpados())]
+        }
+        1 => vec![(1, esculpe(v3(-0.29, 0.62, -0.24) - CUELLO, v3(0.29, 1.13, 0.34) - CUELLO, e * 0.80, k, &hacia(CUELLO, cabeza)))],
+        _ => {
+            let mut r = esculpe(v3(-0.22, 0.05, -0.70) - RABO, v3(0.22, 1.10, 0.0) - RABO, e * 1.15, k, &hacia(RABO, cola));
+            // La cola guarda qué tan lejos está cada punto de la base, para doblarla.
+            for v in &mut r.v {
+                v.uv[0] = sat(v.p[1] / 0.75);
+                v.uv[1] = 9.0;
+            }
+            vec![(2, r)]
+        }
     }
-    let b = esculpe(v3(-0.09, -0.31, -0.08), v3(0.11, 0.07, 0.12), e * 0.72, k, &brazo);
-    let q = esculpe(v3(-0.11, -0.21, -0.12), v3(0.13, 0.11, 0.22), e, k, &pierna);
-    let (bi, qi) = (espejo(&b), espejo(&q));
-    [t, c, r, b, bi, q, qi, ojos(), parpados()]
 }
 
 // ---------------------------------------------------------------- movimiento

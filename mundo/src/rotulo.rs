@@ -114,21 +114,14 @@ pub fn textura(ancho: usize, alto: usize) -> Vec<u8> {
     let mut img = vec![0u8; ancho * alto];
     let h1 = (alto as f32 * 0.8) as usize;
     let h2 = (alto as f32 * 0.86) as usize;
-    let lazos: Vec<Vec<V2>> = LETRAS.iter().flat_map(|l| poligonos(l, 14)).collect();
+    let lados: Vec<(V2, V2)> =
+        LETRAS.iter().flat_map(|l| poligonos(l, 14)).flat_map(|l| (0..l.len()).map(|i| (l[i], l[(i + 1) % l.len()])).collect::<Vec<_>>()).collect();
     // Relleno par-impar por renglones, con 5 × 5 muestras por punto.
     let n = 5;
     for y in 0..h1 {
         for sy in 0..n {
             let v = MARCO[1] + (MARCO[3] - MARCO[1]) * (y as f32 + (sy as f32 + 0.5) / n as f32) / h1 as f32;
-            let mut cruces: Vec<f32> = Vec::new();
-            for l in &lazos {
-                for i in 0..l.len() {
-                    let (a, b) = (l[i], l[(i + 1) % l.len()]);
-                    if (a.y > v) != (b.y > v) {
-                        cruces.push(a.x + (b.x - a.x) * (v - a.y) / (b.y - a.y));
-                    }
-                }
-            }
+            let mut cruces: Vec<f32> = lados.iter().filter(|(a, b)| (a.y > v) != (b.y > v)).map(|(a, b)| a.x + (b.x - a.x) * (v - a.y) / (b.y - a.y)).collect();
             cruces.sort_by(f32::total_cmp);
             for par in cruces.chunks_exact(2) {
                 let px = |x: f32| (x - MARCO[0]) / (MARCO[2] - MARCO[0]) * ancho as f32;
@@ -155,11 +148,17 @@ pub fn textura(ancho: usize, alto: usize) -> Vec<u8> {
             segs.extend(s.iter().map(|(a, b, c, d)| (v2(a + x, *b), v2(c + x, *d))));
         }
     }
-    for y in h2..alto {
-        for x in 0..ancho {
-            let p = v2((x as f32 + 0.5) / ancho as f32 * (largo + 2.0) - 1.0, (y as f32 + 0.5 - h2 as f32) / (alto - h2) as f32 * (alto2 + 1.0) - 0.5);
-            let d = segs.iter().fold(9.0f32, |d, (a, b)| d.min(dist_seg(p, *a, *b)));
-            let e = (largo + 2.0) / ancho as f32;
+    let e = (largo + 2.0) / ancho as f32;
+    for x in 0..ancho {
+        let px = (x as f32 + 0.5) / ancho as f32 * (largo + 2.0) - 1.0;
+        // Solo pintan los trazos que pasan cerca de esta columna.
+        let cerca: Vec<(V2, V2)> = segs.iter().filter(|(a, b)| px > a.x.min(b.x) - 1.0 && px < a.x.max(b.x) + 1.0).copied().collect();
+        if cerca.is_empty() {
+            continue;
+        }
+        for y in h2..alto {
+            let p = v2(px, (y as f32 + 0.5 - h2 as f32) / (alto - h2) as f32 * (alto2 + 1.0) - 0.5);
+            let d = cerca.iter().fold(9.0f32, |d, (a, b)| d.min(dist_seg(p, *a, *b)));
             img[y * ancho + x] = (sat((0.85 - d) / e + 0.5) * 255.0) as u8;
         }
     }

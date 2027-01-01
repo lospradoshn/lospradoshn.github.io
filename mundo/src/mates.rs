@@ -272,8 +272,26 @@ pub fn ruido3(p: V3) -> f32 {
     let cara = |c| mezcla(mezcla(e(0, 0, c), e(1, 0, c), fx), mezcla(e(0, 1, c), e(1, 1, c), fx), fy);
     mezcla(cara(0), cara(1), fz)
 }
+/// El mismo ruido en un plano (la mitad del primer piso de casillas). Las montañas lo piden millones de veces, casi siempre
+/// en las mismas casillas: se guardan las últimas.
 pub fn ruido2(p: V2) -> f32 {
-    ruido3(v3(p.x, p.y, 0.5))
+    const N: usize = 2048;
+    thread_local! {
+        static YA: std::cell::RefCell<Vec<(i32, i32, [f32; 8])>> = std::cell::RefCell::new(vec![(i32::MAX, 0, [0.0; 8]); N]);
+    }
+    let (ix, iy) = (p.x.floor(), p.y.floor());
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (fx, fy) = (s(p.x - ix), s(p.y - iy));
+    let (i, j) = (ix as i32, iy as i32);
+    let e = YA.with_borrow_mut(|ya| {
+        let c = &mut ya[(i.wrapping_mul(73_856_093) ^ j.wrapping_mul(19_349_663)) as usize & (N - 1)];
+        if (c.0, c.1) != (i, j) {
+            *c = (i, j, std::array::from_fn(|q| dado(i + (q & 1) as i32, j + (q >> 1 & 1) as i32, (q >> 2) as i32)));
+        }
+        c.2
+    });
+    let cara = |c: usize| mezcla(mezcla(e[c], e[c + 1], fx), mezcla(e[c + 2], e[c + 3], fx), fy);
+    mezcla(cara(0), cara(4), 0.5)
 }
 /// Suma de octavas de ruido, de 0 a 1.
 pub fn fbm2(mut p: V2, octavas: u32) -> f32 {
