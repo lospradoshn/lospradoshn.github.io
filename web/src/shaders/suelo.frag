@@ -145,13 +145,36 @@ void main() {
     pav = k; rug = mix(rug, .75, k);
   }
 
+  // Senderos de los parques, en losas de un metro ochenta. De cerca se miden punto por punto, para que el borde salga
+  // parejo; de lejos basta el mapa. Al llegar a la acera abren un poco hacia los dos lados.
+  float w = max(px, .012), hasta = A.r - 2.35;
+  vec4 S = A.g < .6 && px < .3 ? senderos(p) : vec4(A.g, .5, 9., 0.);
+  float borde = hasta > 0. && S.x < 1.2 ? smin(S.x, hasta, 1.2) : S.x;
+  // El césped baja al llegar al concreto: así la orilla no brinca.
+  alto *= smoothstep(0., .08, min(borde, A.r < 1.05 ? min(A.r - .26, 1.05 - A.r) : hasta));
+  float send = cubre(borde, w) * smoothstep(1.4, 1.6, A.r) * adentro;
+  if (send > .003) {
+    vec3 v = vec3(.490, .470, .424) * (.87 + .21 * n2) * (.94 + .10 * h12(vec2(floor(S.y), S.w)));
+    v *= mix(1., .93 + .14 * hierba, cerca);
+    v *= 1. - .08 * smoothstep(.60, .85, ru(p * .11 + .2).b);     // manchas
+    // Juntas: entre losas, donde el sendero topa con un anillo o con la plaza, y donde empieza la acera.
+    float fina = max(px, .009), j = cubre(serie(S.y * 1.8, 1.8) - .008, fina);
+    if (S.w < 20.) j *= smoothstep(.2, .3, min(S.z, abs(hasta)));   // la primera y la última son las de abajo
+    j = max(j, cubre(S.z - .009, fina) * smoothstep(0., -.3, S.x));
+    j = max(j, cubre(abs(hasta) - .009, fina));
+    c = mix(c, v * (1. - .5 * j * min(1., .022 / px)), send);
+    pav = max(pav, send);
+    rug = mix(rug, .82, send);
+    alto *= 1. - send;
+  }
+  // Una línea de sombra donde el concreto sube del césped.
+  c *= 1. - .35 * cubre(abs(borde) - .05, max(px, .03)) * min(1., .08 / px) * smoothstep(.05, .6, hasta);
+
   // Calles de concreto con juntas, bordillo, franja verde y acera.
-  float w = max(px, .012);
-  float enAcera = cubre(A.r - 2.35, w) * cubre(1.05 - A.r, w) * adentro;
+  float enAcera = cubre(hasta, w) * cubre(1.05 - A.r, w) * adentro;
   float calle = cubre(A.r, w);
   float bord = cubre(A.r - .26, w) * adentro;
-  float send = cubre(A.g, w);
-  if (max(max(enAcera, calle), max(bord, send)) > .003) {
+  if (max(max(enAcera, calle), bord) > .003) {
     float vecina;
     int f = duena(p, A, vecina);
     vec3 k0 = enCalle(p, f);
@@ -187,14 +210,10 @@ void main() {
     // Bordillo: baja hacia la calle, con una junta cada metro.
     vec3 bo = vec3(.500, .480, .435) * (.9 + .16 * n3) * mix(.60, 1., smoothstep(.0, .04, A.r)) * mix(.88, 1.06, smoothstep(.06, .22, A.r));
     bo *= 1. - .35 * cubre(serie(s, 1.) - .006, max(px, .006)) * min(1., .015 / px) * step(3., A.a);
-    vec3 se = vec3(.520, .500, .455) * (.88 + .22 * n2);
     c = mix(c, ac, enAcera);
     c = mix(c, bo, bord);
-    c = mix(c, se, send);
     c = mix(c, v, calle);
-    // Una línea de sombra donde el concreto sube del césped.
-    c *= 1. - .35 * cubre(abs(A.g) - .05, max(px, .03)) * min(1., .08 / px) * (1. - calle);
-    float k = max(max(enAcera, calle), max(bord, send));
+    float k = max(max(enAcera, calle), bord);
     pav = max(pav, k);
     rug = mix(rug, .82, k);
     alto *= 1. - k;

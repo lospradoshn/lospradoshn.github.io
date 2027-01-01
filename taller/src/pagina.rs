@@ -8,6 +8,8 @@ const PORTAL: &str = "https://gateguard.lospradoshn.com/";
 const CORREO: &str = "lospradoshn@gmail.com";
 const MAPA: &str = "https://www.google.com/maps/search/?api=1&query=Residencial+Los+Prados+El+Progreso+Yoro";
 const TITULO: &str = "Residencial Los Prados, El Progreso, Yoro";
+/// Lo que hace el ojo de la esquina: apaga la página y deja la maqueta sola.
+const OJO: &str = "Ver solo la maqueta";
 const RESUMEN: &str =
     "Residencial en El Progreso, Yoro, Honduras. Recorra su maqueta en 3D con la hora y el clima de este momento, entre al portal o escriba a la asociación de vecinos.";
 
@@ -149,6 +151,7 @@ fn inicio(css: &str, js: &str) -> String {
 <nav aria-label="Secciones"><a href="#parque">El parque</a><a href="#lugar">Dónde queda</a><a href="#contacto">Contacto</a><a href="#comunidad">Vivir aquí</a></nav>
 <a class="boton chico" href="{PORTAL}">Entrar al portal</a>
 </header>
+<button id="ojo" type="button" aria-label="{OJO}" title="{OJO}" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g class="parpado"><path d="M2 12c2.6-4.5 6-6.8 10-6.8s7.4 2.3 10 6.8c-2.6 4.5-6 6.8-10 6.8S4.6 16.5 2 12Z"/><circle cx="12" cy="12" r="3.1"/></g><path class="raya" d="m4.6 19.4 14.8-14.8"/></svg><span>Baje para volver</span></button>
 <main id="contenido">
 <section class="tramo inicio" id="inicio">
 <h1 id="titular"><span class="sobre">Residencial</span><span class="visual" aria-hidden="true">{logo}</span><span class="solo-lectura">Los Prados</span></h1>
@@ -303,5 +306,7 @@ mod pruebas {
             assert!(h.contains(&format!("for=\"{c}\"")), "{c} sin etiqueta");
         }
         assert!(h.contains("name=\"Acepta\" value=\"sí\" required"));
+        // El ojo no lleva texto a la vista: necesita su nombre.
+        assert!(h.contains(&format!("id=\"ojo\" type=\"button\" aria-label=\"{OJO}\"")));
     }
 }

@@ -2,9 +2,10 @@
 uniform mat4 uProy;
 uniform vec4 uPasto;   // centro xz, separación, casillas por lado
 uniform vec4 uPasto2;  // alcance interior (hueco), ancho de brizna, alto, _
-out vec3 vC;
-out vec3 vP;
-out vec2 vL;           // luz directa, contraluz
+// Se miden dentro de la brizna: en las muy chiquitas, el centro del punto cae afuera y el color saldría negro.
+centroid out vec3 vC;
+centroid out vec3 vP;
+centroid out vec2 vL;  // luz directa, contraluz
 void main() {
   int n = int(uPasto.w);
   vec2 cel = floor(uPasto.xy / uPasto.z) + vec2(float(gl_InstanceID % n), float(gl_InstanceID / n)) - uPasto.w * .5;
@@ -13,7 +14,7 @@ void main() {
   vec2 uv = (p - uMapa.xy) * uMapa.z;
   vec4 A = textureLod(uMapaA, uv, 0.), B = textureLod(uMapaB, uv, 0.);
   float medio = uPasto.z * uPasto.w * .5, r = length(p - uPasto.xy), d = length(p - uOjo.xz);
-  float vive = step(.30, A.r) * (1. - step(1.02, A.r) * step(A.r, 2.40)) * step(.06, A.g) * step(B.b, -.22) * step(B.r, 75.) * step(uPasto2.x, d);
+  float vive = step(.30, A.r) * (1. - step(1.02, A.r) * step(A.r, 2.40)) * step(.06, A.r > 2.35 ? smin(A.g, A.r - 2.35, 1.2) : A.g) * step(B.b, -.22) * step(B.r, 75.) * step(uPasto2.x, d);
   // Bajo el árbol grande casi no crece.
   float da = length(p - GRANDE);
   vive *= step(b.x, .18 + smoothstep(8., 16., da));

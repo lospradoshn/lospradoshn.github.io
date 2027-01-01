@@ -117,7 +117,7 @@ struct Pasada {
 }
 
 /// Filas del bloque del plano, las mismas que dice `plano.glsl`.
-const PLANO: usize = 480;
+const PLANO: usize = 640;
 
 /// Un paso del armado: lo que se le dice a la persona y lo que se hace.
 pub type Paso = (&'static str, fn(&mut Escena));
@@ -693,7 +693,7 @@ impl Escena {
         let tierra: Vec<[f32; 4]> = TERRACERIA.iter().flat_map(|(a, b, m)| tramo(*a, *b, *m)).collect();
         let grava: Vec<[f32; 4]> = GRAVA.iter().map(|(c, r, e)| [c.x, c.y, *r, *e]).collect();
         let contorno: Vec<[f32; 4]> = CONTORNO.iter().map(|p| [p.x, p.y, 0.0, 0.0]).collect();
-        let senderos: Vec<[f32; 4]> = senderos().iter().map(|(a, b)| [a.x, a.y, b.x, b.y]).collect();
+
         let mut luces: Vec<[f32; 4]> = postes()
             .iter()
             .map(|p| {
@@ -712,11 +712,21 @@ impl Escena {
             let p = PABELLON + v2(x, 0.0).y(0.0).gira_y(PABELLON_GIRO).xz();
             luces.push([p.x, p.y, 3.6, 0.7]);
         }
-        let anillos = vec![[CIRCULO.x, CIRCULO.y, CIRCULO_R, 1.05], [ANILLO.0.x, ANILLO.0.y, ANILLO.1, 0.9], [PLAZA.x, PLAZA.y, PLAZA_R, 0.0]];
-        for (i, l, de) in [(0, calles, 4), (1, vias, 2), (2, contorno, 1), (3, senderos, 1), (4, luces, 1), (5, anillos, 1), (9, grava, 1), (10, tierra, 2)] {
-            v[i] = [v.len() as f32, (l.len() / de) as f32, SENDERO_M, 0.0];
+        let anillos: Vec<[f32; 4]> = REDONDOS.iter().map(|(c, r, m)| [c.x, c.y, *r, *m]).collect();
+        for (i, l, de) in [(0, calles, 4), (1, vias, 2), (2, contorno, 1), (4, luces, 1), (5, anillos, 1), (9, grava, 1), (10, tierra, 2)] {
+            v[i] = [v.len() as f32, (l.len() / de) as f32, 0.0, 0.0];
             v.extend(l);
         }
+        // Los senderos: primero la ficha de cada uno y después las piezas de todos.
+        v[3] = [v.len() as f32, senderos().len() as f32, 0.0, 0.0];
+        let mut fila = v.len() + senderos().len() * 2;
+        for s in senderos() {
+            let fin = fila + s.piezas.len() * 2;
+            v.push([s.centro.x, s.centro.y, s.radio, s.m]);
+            v.push([fila as f32, fin as f32, s.losas() / (s.visto.1 - s.visto.0), s.visto.0]);
+            fila = fin;
+        }
+        v.extend(senderos().iter().flat_map(|s| &s.piezas).flat_map(|z| [[z.a.x, z.a.y, z.b.x, z.b.y], [z.c.x, z.c.y, z.r, z.s]]));
         v[6] = [MAPA_X, MAPA_Z, MAPA_LADO, BOCA.2];
         v[7] = [ANTESALA.0.x, ANTESALA.0.y, ANTESALA.1.x, ANTESALA.1.y];
         v[8] = [BOCA.0.x, BOCA.0.y, BOCA.1.x, BOCA.1.y];

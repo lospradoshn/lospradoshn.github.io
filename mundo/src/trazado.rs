@@ -92,8 +92,15 @@ pub struct Encuentro {
 }
 
 /// Suelo de grava, en manchas redondas: centro, radio y cuánto tarda en perderse. La primera es la del árbol grande;
-/// las otras, donde se parquea frente al kiosco grande.
-pub const GRAVA: [(V2, f32, f32); 4] = [(ARBOL, 16.0, 9.0), (v2(134.9, -123.2), 3.9, 1.5), (v2(134.4, -119.8), 4.1, 1.6), (v2(137.1, -120.3), 3.6, 1.6)];
+/// las otras, donde se parquea al final de la calle norte.
+pub const GRAVA: [(V2, f32, f32); 6] = [
+    (ARBOL, 16.0, 9.0),
+    (v2(134.9, -123.2), 3.9, 1.5),
+    (v2(134.4, -119.8), 4.1, 1.6),
+    (v2(137.1, -120.3), 3.6, 1.6),
+    (v2(136.6, -117.1), 3.2, 1.6),
+    (v2(138.2, -114.1), 2.9, 1.7),
+];
 
 /// Con qué se encuentra la punta 0 (`a`) o 1 (`b`) de una calle: la orilla de la que sigue de largo, o la línea que
 /// parte una curva.
@@ -300,37 +307,188 @@ pub fn parques() -> &'static [Vec<V2>] {
 /// Anillo de concreto alrededor del árbol de la esquina sur: centro y radio.
 pub const ANILLO: (V2, f32) = (v2(24.0, 104.0), 3.9);
 
-/// Medio ancho de los senderos de concreto.
-pub const SENDERO_M: f32 = 0.9;
+// ---------------------------------------------------------------- senderos
 
-/// Senderos de todos los parques, en tramos cortos que siguen curvas suaves.
-pub fn senderos() -> &'static [(V2, V2)] {
-    static S: LazyLock<Vec<(V2, V2)>> = LazyLock::new(|| {
-        let (d, g) = (&SOLAR_ARBOL, &SOLAR_TORRES);
-        let caminos: Vec<Vec<V2>> = vec![
-            // De la calle al sendero redondo, pasando junto al kiosco.
-            vec![v2(109.2, -27.6), v2(122.0, -35.4), v2(137.0, -44.6), v2(152.0, -53.4), v2(164.5, -57.2), v2(174.0, -64.0)],
-            // Del sendero redondo al kiosco grande.
-            vec![v2(175.6, -81.4), v2(170.0, -89.0), v2(163.0, -96.5), v2(159.8, -105.0), v2(159.7, -113.9)],
-            // Del sendero redondo a la plaza, haciendo una S.
-            vec![v2(188.9, -55.6), v2(190.6, -48.8), v2(194.0, -42.6), v2(192.2, -36.4), v2(196.6, -31.8), v2(202.6, -30.2)],
-            [(6.5, 21.2), (6.3, 15.0), (4.0, 8.4), (2.9, 2.2), (0.6, -4.4), (-4.0, -9.6), (-6.3, -14.6), (-6.5, -19.6)].map(|(x, y)| d.p(x, y)).to_vec(),
-            [(6.5, 19.8), (6.1, 13.6), (3.4, 7.6), (3.5, 1.0), (3.1, -6.0), (-2.4, -11.2), (-6.0, -15.6), (-6.5, -20.4)].map(|(x, y)| g.p(x, y)).to_vec(),
-            // Esquina sur: de la rampa al anillo del árbol, y del anillo a la avenida.
-            vec![v2(15.6, 130.0), v2(15.2, 122.0), v2(16.7, 114.4), v2(20.9, 107.4)],
-            vec![v2(20.6, 101.6), v2(16.8, 99.2), v2(12.8, 98.4)],
-            vec![v2(10.8, 32.0), v2(13.7, 26.8), v2(14.6, 21.2), v2(12.6, 15.8), v2(8.9, 12.6)],
-            vec![v2(-148.8, -33.0), v2(-155.4, -31.0), v2(-161.6, -25.6), v2(-163.2, -17.4), v2(-161.4, -8.8), v2(-157.0, -2.4), v2(-152.2, 1.6)],
-            vec![v2(-102.0, -207.4), v2(-100.0, -210.9), v2(-94.6, -211.8), v2(-88.6, -209.0), v2(-86.4, -202.4)],
-        ];
-        let mut v = Vec::new();
-        for c in caminos {
-            let c: Vec<V3> = c.iter().map(|p| p.y(0.0)).collect();
-            let n = (c.len() - 1) * 2;
-            let p: Vec<V2> = (0..=n).map(|i| curva(&c, i as f32 * 0.5).xz()).collect();
-            v.extend(p.windows(2).map(|w| (w[0], w[1])));
+/// Medio ancho de los senderos: los del parque principal y los de los parques chicos.
+const ANCHO: f32 = 0.9;
+const CHICO: f32 = 0.8;
+/// Largo de cada losa de los senderos, de junta a junta.
+pub const LOSA: f32 = 1.8;
+/// Cuánto se mete un sendero debajo de la acera de donde sale.
+const DEBAJO: f32 = 0.5;
+
+/// Un pedazo del eje de un sendero: una recta o un arco de círculo.
+#[derive(Clone, Copy, Debug)]
+pub struct Pieza {
+    pub a: V2,
+    pub b: V2,
+    /// Centro y radio del arco. El signo del radio dice hacia qué lado dobla; con radio 0 es una recta.
+    pub c: V2,
+    pub r: f32,
+    /// Metros recorridos al llegar a `a`.
+    pub s: f32,
+}
+
+impl Pieza {
+    pub fn largo(&self) -> f32 {
+        if self.r == 0.0 { (self.b - self.a).len() } else { self.abre() * self.r.abs() }
+    }
+    /// Cuánto dobla, en radianes.
+    fn abre(&self) -> f32 {
+        let (a, b) = (self.a - self.c, self.b - self.c);
+        a.cruz(b).abs().atan2(a.dot(b))
+    }
+    /// Distancia de un punto al eje (la misma cuenta que `pieza` en `plano.glsl`).
+    pub fn dist(&self, p: V2) -> f32 {
+        if self.r == 0.0 {
+            return dist_seg(p, self.a, self.b);
         }
-        v
+        let (q, g) = (p - self.c, self.r.signum());
+        if (self.a - self.c).cruz(q) * g >= 0.0 && q.cruz(self.b - self.c) * g >= 0.0 {
+            (q.len() - self.r.abs()).abs()
+        } else {
+            (p - self.a).len().min((p - self.b).len())
+        }
+    }
+    /// Lugar y rumbo a `d` metros de donde empieza.
+    pub fn en(&self, d: f32) -> (V2, V2) {
+        if self.r == 0.0 {
+            let u = (self.b - self.a).norm();
+            return (self.a + u * d, u);
+        }
+        let e = (self.a - self.c).gira(d / self.r);
+        (self.c + e, e.norm().perp() * self.r.signum())
+    }
+}
+
+/// Un sendero de concreto. En cada vuelta dobla con un arco de círculo: así los dos bordes van siempre a la misma distancia
+/// del eje y el sendero mide lo mismo de una punta a la otra.
+pub struct Sendero {
+    pub m: f32,
+    pub piezas: Vec<Pieza>,
+    /// Círculo que lo encierra, con margen: desde más lejos no hace falta medirlo.
+    pub centro: V2,
+    pub radio: f32,
+    /// De dónde a dónde se ve, en metros recorridos. Las puntas quedan debajo de una acera, de otro sendero o de un piso.
+    pub visto: (f32, f32),
+}
+
+impl Sendero {
+    /// Redondea las vueltas de una línea quebrada.
+    fn por(m: f32, p: &[V2]) -> Sendero {
+        let n = p.len() - 1;
+        let largo = |i: usize| (p[i + 1] - p[i]).len();
+        // Cada tramo se reparte entre sus dos vueltas; el primero y el último solo tienen una.
+        let parte = |i: usize| if i == 0 || i == n - 1 { 0.78 } else { 0.5 };
+        let mut v: Vec<Pieza> = Vec::new();
+        let mut pon = |a: V2, b: V2, c: V2, r: f32| {
+            let s = v.last().map_or(0.0, |z: &Pieza| z.s + z.largo());
+            let z = Pieza { a, b, c, r, s };
+            if z.largo() > 1e-3 {
+                v.push(z);
+            }
+        };
+        let mut a = p[0];
+        for i in 1..n {
+            let (u, w) = ((p[i] - p[i - 1]).norm(), (p[i + 1] - p[i]).norm());
+            let giro = u.cruz(w).atan2(u.dot(w));
+            if giro.abs() < 0.01 {
+                continue;
+            }
+            let t = (largo(i - 1) * parte(i - 1)).min(largo(i) * parte(i));
+            let r = t / (giro * 0.5).tan();
+            let (q, b) = (p[i] - u * t, p[i] + w * t);
+            pon(a, q, q, 0.0);
+            pon(q, b, q + u.perp() * r, r);
+            a = b;
+        }
+        pon(a, p[n], a, 0.0);
+        let centro = p.iter().fold(V2::default(), |c, q| c + *q) / p.len() as f32;
+        let radio = p.iter().map(|q| (*q - centro).len()).fold(0.0, f32::max) + m + 3.0;
+        let mut o = Sendero { m, piezas: v, centro, radio, visto: (0.0, 0.0) };
+        let tapado = |d: f32| {
+            let p = o.en(d).0;
+            let k = en_pabellon(p);
+            Orilla::cerca(p).dist(p) < ACERA || dist_redondos(p).0 < 0.0 || (k.x.abs() < PABELLON_M.x && k.y.abs() < PABELLON_M.y)
+        };
+        let busca = |de: f32, paso: f32| (0..200).map(|i| de + paso * i as f32).find(|d| !tapado(*d)).unwrap_or(de);
+        o.visto = (busca(0.0, 0.02), busca(o.largo(), -0.02));
+        o
+    }
+    pub fn largo(&self) -> f32 {
+        self.piezas.last().map_or(0.0, |z| z.s + z.largo())
+    }
+    /// Lugar y rumbo del eje a `d` metros de donde empieza.
+    pub fn en(&self, d: f32) -> (V2, V2) {
+        let z = &self.piezas[self.piezas.partition_point(|z| z.s <= d).max(1) - 1];
+        z.en(d - z.s)
+    }
+    /// Distancia al borde: negativa sobre el concreto.
+    pub fn dist(&self, p: V2) -> f32 {
+        if (p - self.centro).len() > self.radio {
+            return 60.0;
+        }
+        self.piezas.iter().fold(60.0f32, |d, z| d.min(z.dist(p))) - self.m
+    }
+    /// Cuántas losas caben en lo que se ve, todas iguales.
+    pub fn losas(&self) -> f32 {
+        ((self.visto.1 - self.visto.0) / LOSA).round().max(1.0)
+    }
+}
+
+/// Un sendero que sale de la acera: un punto debajo de ella, cerca de `p`, y otro `adentro` metros más allá, derecho.
+fn de_la_acera(p: V2, adentro: f32) -> [V2; 2] {
+    let o = Orilla::cerca(p);
+    let n = o.crece(p).norm();
+    let q = p + n * (ACERA - DEBAJO - o.dist(p));
+    [q, q + n * adentro]
+}
+
+/// Lo mismo, pero de frente a la rampa de acera más cercana.
+fn de_la_rampa(p: V2, adentro: f32) -> [V2; 2] {
+    let todas = rampas();
+    let (c, n) = todas.iter().map(|r| r[r.len() / 2]).min_by(|a, b| (a.0 - p).len().total_cmp(&(b.0 - p).len())).unwrap();
+    [c + n * (ACERA - DEBAJO), c + n * (ACERA - DEBAJO + adentro)]
+}
+
+/// Senderos de todos los parques.
+pub fn senderos() -> &'static [Sendero] {
+    static S: LazyLock<Vec<Sendero>> = LazyLock::new(|| {
+        // Hasta la mitad de un anillo, entrando de frente desde `p`.
+        let anillo = |(c, r): (V2, f32), p: V2| c + (p - c).norm() * r;
+        let une = |a: &[V2], b: &[V2], c: &[V2]| [a, b, c].concat();
+        let al_reves = |[a, b]: [V2; 2]| [b, a];
+        // De una calle a la otra, con las dos salidas derechas.
+        let solar = |s: &Solar, medio: &[(f32, f32)]| {
+            let m: Vec<V2> = medio.iter().map(|(x, y)| s.p(*x, *y)).collect();
+            une(&de_la_acera(s.p(6.5, s.v1), 5.0), &m, &al_reves(de_la_acera(s.p(-6.5, s.v0), 4.6)))
+        };
+        let juegos = (CIRCULO, CIRCULO_R);
+        // Entra al kiosco grande por la mitad del lado sur, de frente.
+        let losa = |d: f32| PABELLON + v2(0.0, PABELLON_M.y + d).y(0.0).gira_y(PABELLON_GIRO).xz();
+        let (k1, k2, k3, k4) = (v2(164.5, -57.2), v2(170.4, -88.4), v2(190.9, -48.6), v2(22.2, 113.5));
+        vec![
+            // De la esquina al sendero redondo, pasando junto al kiosco.
+            Sendero::por(ANCHO, &une(&de_la_rampa(v2(106.0, -28.0), 7.0), &[v2(137.0, -44.6), v2(152.0, -53.2), k1], &[anillo(juegos, k1)])),
+            // Del sendero redondo al kiosco grande.
+            Sendero::por(ANCHO, &[anillo(juegos, k2), k2, v2(161.6, -97.8), losa(5.6), losa(-0.9)]),
+            // Del sendero redondo a la plaza, haciendo una S.
+            Sendero::por(ANCHO, &[anillo(juegos, k3), k3, v2(194.6, -42.4), v2(191.8, -35.6), v2(197.0, -31.4), PLAZA - v2(0.92, 0.39) * (PLAZA_R - 1.0)]),
+            Sendero::por(CHICO, &solar(&SOLAR_ARBOL, &[(3.4, 6.0), (1.4, -3.6), (-4.6, -9.6)])),
+            Sendero::por(CHICO, &solar(&SOLAR_TORRES, &[(3.6, 7.2), (3.4, -4.6), (-4.0, -11.4)])),
+            // Esquina sur: de la rampa al anillo del árbol, y del anillo a la avenida.
+            Sendero::por(CHICO, &une(&de_la_rampa(v2(15.0, 133.0), 10.2), &[k4], &[anillo(ANILLO, k4)])),
+            Sendero::por(CHICO, &une(&[anillo(ANILLO, v2(16.9, 98.9))], &[], &al_reves(de_la_acera(v2(12.8, 98.6), 4.8)))),
+            // Esquina del medio: de la rampa a la avenida.
+            Sendero::por(CHICO, &une(&de_la_rampa(v2(8.8, 32.5), 4.4), &[v2(14.6, 21.0)], &al_reves(de_la_acera(v2(7.4, 13.4), 5.4)))),
+            // Franja oeste.
+            Sendero::por(
+                CHICO,
+                &une(&de_la_acera(v2(-148.4, -33.4), 6.0), &[v2(-161.2, -27.0), v2(-163.2, -17.4), v2(-161.8, -8.0)], &al_reves(de_la_acera(v2(-152.2, 0.0), 5.2))),
+            ),
+            // Franja norte: sube a las bancas y regresa.
+            Sendero::por(CHICO, &une(&de_la_acera(v2(-103.3, -207.8), 2.0), &[v2(-97.7, -211.2), v2(-90.2, -208.7)], &al_reves(de_la_acera(v2(-87.8, -202.6), 2.0)))),
+        ]
     });
     &S
 }
@@ -363,6 +521,13 @@ pub const JARDINERAS_AVENIDA: [(V2, V2, f32); 4] =
 
 pub fn calles() -> impl Iterator<Item = &'static Tramo> {
     CALLES.iter()
+}
+
+/// Un punto del parqueo del parque principal, medido desde donde se acaba la calle norte: `s` metros hacia adelante y `t`
+/// hacia el sur.
+pub fn del_parqueo(s: f32, t: f32) -> V2 {
+    let c = &CALLES[4];
+    c.b + c.u() * s + c.u().perp() * t
 }
 
 /// Radio con que se redondean las esquinas de las manzanas.
@@ -429,13 +594,22 @@ pub fn dist_via(p: V2) -> f32 {
     VIAS.iter().fold(1e6, |d, s| d.min(dist_seg(p, s.a, s.b) - s.m))
 }
 
-/// Distancia al borde de los senderos del parque: negativa sobre el sendero.
+/// Los senderos redondos, con su medio ancho, y la plaza, que va llena (medio ancho 0).
+pub const REDONDOS: [(V2, f32, f32); 3] = [(CIRCULO, CIRCULO_R, 1.05), (ANILLO.0, ANILLO.1, 0.9), (PLAZA, PLAZA_R, 0.0)];
+
+/// Distancia al borde del anillo o la plaza más cercana, y cuánto se redondea la esquina donde un sendero llega a él.
+fn dist_redondos(p: V2) -> (f32, f32) {
+    let d = |(c, r, m): (V2, f32, f32)| {
+        let e = (p - c).len() - r;
+        if m > 0.0 { (e.abs() - m, 1.6) } else { (e, 0.7) }
+    };
+    REDONDOS.map(d).into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
+}
+
+/// Distancia al borde de los senderos de los parques: negativa sobre el concreto.
 pub fn dist_sendero(p: V2) -> f32 {
-    let mut d = senderos().iter().fold(1e6f32, |d, (a, b)| smin(d, dist_seg(p, *a, *b) - SENDERO_M, 1.6));
-    d = smin(d, ((p - CIRCULO).len() - CIRCULO_R).abs() - 1.05, 1.6);
-    d = smin(d, ((p - ANILLO.0).len() - ANILLO.1).abs() - 0.9, 1.6);
-    d = smin(d, (p - PLAZA).len() - PLAZA_R, 1.2);
-    d
+    let (r, k) = dist_redondos(p);
+    smin(senderos().iter().fold(60.0f32, |d, s| d.min(s.dist(p))), r, k)
 }
 
 pub fn dentro(p: V2, poli: &[V2]) -> bool {
@@ -649,7 +823,7 @@ pub fn postes() -> Vec<Poste> {
 
 /// Reflectores altos de las áreas comunes.
 pub fn faroles() -> Vec<V2> {
-    vec![v2(209.6, -37.6), v2(194.6, -53.2), v2(171.4, -94.0), v2(150.4, -91.0), v2(227.4, -56.0), v2(241.0, -89.0), v2(138.4, -51.6), v2(-124.6, -217.4)]
+    vec![v2(209.6, -37.6), v2(194.6, -53.2), v2(171.4, -94.0), v2(145.3, -96.9), v2(227.4, -56.0), v2(241.0, -89.0), v2(138.4, -51.6), v2(-124.6, -217.4)]
 }
 
 /// Señales de alto: una en cada esquina donde una calle llega a otra, a la derecha de quien llega.
@@ -778,17 +952,62 @@ mod pruebas {
         assert!(dist_sendero(CIRCULO) > 5.0);
         assert!(dist_sendero(CIRCULO + v2(CIRCULO_R, 0.0)) < 0.0);
         // Los senderos van de la acera hacia adentro: no pisan la calle ni salen de los parques.
-        assert!(senderos().len() <= 120, "{}", senderos().len());
-        for (a, b) in senderos() {
-            let m = a.lerp(*b, 0.5);
-            assert!(dist_calle(m) > 0.9, "{m:?} a {}", dist_calle(m));
-            assert!(dentro(m, &CONTORNO));
+        for s in senderos() {
+            for i in 0..=(s.largo() * 4.0) as usize {
+                let p = s.en(i as f32 * 0.25).0;
+                let d = Orilla::cerca(p).dist(p);
+                assert!(d > FRANJA + 0.7, "{p:?} a {d}");
+                assert!(dentro(p, &CONTORNO));
+            }
         }
         // El baño queda al norte del kiosco grande, sin tocarlo.
         let b = PABELLON + v2(BANO.0.x, BANO.0.y).y(0.0).gira_y(PABELLON_GIRO).xz();
         assert!(b.y < PABELLON.y - 3.0 && b.x > PABELLON.x, "{b:?}");
         assert!(BANO.0.y + BANO.1.y < -PABELLON_M.y - 1.0);
         assert!((en_pabellon(b) - BANO.0).len() < 1e-3);
+    }
+
+    /// Los senderos miden lo mismo de punta a punta, doblan sin quiebres, salen derechos de la acera y sus puntas quedan
+    /// tapadas.
+    #[test]
+    fn los_senderos_van_parejos() {
+        let mut medidos = 0;
+        for (i, s) in senderos().iter().enumerate() {
+            let (a, b) = s.visto;
+            println!("sendero {i}: {:.1} m, {} piezas, {} losas de {:.2} m", b - a, s.piezas.len(), s.losas(), (b - a) / s.losas());
+            assert!(s.piezas.iter().all(|z| z.r == 0.0 || z.r.abs() > 2.5), "el sendero {i} dobla muy cerrado");
+            for w in s.piezas.windows(2) {
+                let ((p, u), (q, v)) = (w[0].en(w[0].largo()), w[1].en(0.0));
+                assert!((p - q).len() < 0.01 && u.dot(v) > 0.9998, "el sendero {i} se quiebra en {p:?}");
+            }
+            // El borde, cada diez centímetros, lejos de donde se junta con un anillo o una plaza.
+            for k in 0..=((b - a) * 10.0) as usize {
+                let (p, u) = s.en(a + k as f32 * 0.1);
+                if dist_redondos(p).0 < 3.0 {
+                    continue;
+                }
+                for lado in [-1.0f32, 1.0] {
+                    let d = dist_sendero(p + u.perp() * (lado * s.m));
+                    assert!(d.abs() < 0.01, "el sendero {i} mide {d} m de más en {p:?}");
+                    medidos += 1;
+                }
+            }
+            for (punta, tapa) in [(0.0, a), (s.largo(), s.largo() - b)] {
+                assert!((0.4..1.3).contains(&tapa), "la punta del sendero {i} tiene {tapa} m tapados");
+                let (p, u) = s.en(punta);
+                if dist_calle(p) < ACERA {
+                    let n = Orilla::cerca(p).crece(p).norm();
+                    assert!(u.dot(n).abs() > 0.985, "el sendero {i} sale torcido de la acera en {p:?}");
+                }
+            }
+        }
+        assert!(medidos > 4000, "{medidos}");
+        // Los que salen de una esquina quedan de frente a su rampa.
+        for i in [0, 5, 7] {
+            let (p, u) = senderos()[i].en(0.0);
+            let d = rampas().iter().map(|r| (p - r[r.len() / 2].0).cruz(u).abs() + (p - r[r.len() / 2].0).len()).fold(9.0, f32::min);
+            assert!((d - (ACERA - DEBAJO)).abs() < 0.02, "el sendero {i} no llega a la rampa: {d}");
+        }
     }
 
     #[test]

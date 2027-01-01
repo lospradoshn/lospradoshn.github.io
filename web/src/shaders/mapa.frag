@@ -4,7 +4,6 @@ uniform sampler2D uAlturas;
 layout(location = 0) out vec4 oA;
 layout(location = 1) out vec4 oB;
 
-float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 
 // Distancia a la orilla de la calzada, con las esquinas redondeadas.
 float calzada(vec2 p) {
@@ -33,17 +32,7 @@ void main() {
     float g = length(vec2(calzada(p + vec2(E, 0.)) - calzada(p - vec2(E, 0.)), calzada(p + vec2(0., E)) - calzada(p - vec2(0., E)))) / (2. * E);
     d = mix(d, d / max(g, .15), smoothstep(-1.2, -.3, d));
   }
-  float t = 1e5;
-  r = ivec2(uD[SENDEROS].xy);
-  for (int i = 0; i < r.y; i++) t = smin(t, seg(p, uD[r.x + i].xy, uD[r.x + i].zw) - uD[SENDEROS].z, 1.6);
-  // Anillos (con medio ancho) y plazas (con medio ancho 0).
-  r = ivec2(uD[ANILLOS].xy);
-  for (int i = 0; i < r.y; i++) {
-    vec4 a = uD[r.x + i];
-    float e = length(p - a.xy) - a.z;
-    t = smin(t, a.w > 0. ? abs(e) - a.w : e, a.w > 0. ? 1.6 : 1.2);
-  }
-  oA = vec4(d, t, cual, e2 - max(e1, 0.));
+  oA = vec4(d, senderos(p).x, cual, e2 - max(e1, 0.));
 
   float v = 1e5;
   r = ivec2(uD[VIAS].xy);

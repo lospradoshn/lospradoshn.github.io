@@ -730,6 +730,10 @@ pub fn areas() -> Vec<Piezas> {
     basurero(&mut o.m, v2(166.0, -106.4));
     banca(&mut o.m, v2(166.6, -97.6), mira(v2(-0.8, -0.6)));
     banca(&mut o.m, v2(173.4, -97.4), mira(v2(-0.5, 0.85)));
+    // Los dos letreros del parqueo, junto a la cadena del fondo.
+    for t in [10.7, 15.6] {
+        visitas(&mut o.m, del_parqueo(19.0, t), mira(-CALLES[4].u()));
+    }
     v.push(o);
 
     // Juegos, columpios y bancas del sendero redondo.
@@ -738,7 +742,7 @@ pub fn areas() -> Vec<Piezas> {
     columpio(&mut o, v2(180.4, -82.0), 0.5, AZUL, AZUL);
     columpio(&mut o, v2(196.6, -79.6), 1.0, ROJO, AMARILLO);
     columpio(&mut o, v2(181.6, -53.0), 0.2, AMARILLO, TERRACOTA);
-    for (p, d) in [(v2(168.2, -84.6), v2(1.0, 0.5)), (v2(178.6, -93.0), v2(0.35, 1.0)), (v2(186.4, -93.4), v2(0.0, 1.0)), (v2(171.6, -61.6), v2(1.0, -0.6))] {
+    for (p, d) in [(v2(168.2, -84.6), v2(1.0, 0.5)), (v2(178.6, -93.0), v2(0.35, 1.0)), (v2(186.4, -93.4), v2(0.0, 1.0)), (v2(170.4, -66.0), v2(1.0, -0.3))] {
         banca(&mut o.m, p, mira(d));
     }
     // Hilera de banquetas entre el sendero y la cancha.
@@ -747,7 +751,7 @@ pub fn areas() -> Vec<Piezas> {
         let p = v2(205.0, -44.0).lerp(v2(219.6, -84.6), t);
         banqueta(&mut o.m, p, mira(v2(0.94, 0.34)));
     }
-    basurero(&mut o.m, v2(199.6, -59.4));
+    basurero(&mut o.m, v2(201.4, -57.8));
     v.push(o);
 
     // Cancha de césped y la jardinera redonda de la esquina.
@@ -780,7 +784,7 @@ pub fn areas() -> Vec<Piezas> {
     columpio(&mut o, s.p(-6.6, -8.6), s.giro(0.2, 1.0), ROJO, AZUL);
     banqueta(&mut o.m, s.p(-6.6, 6.2), s.giro(0.1, -1.0));
     banqueta(&mut o.m, s.p(0.6, 6.0), s.giro(-0.1, -1.0));
-    banqueta(&mut o.m, s.p(0.4, -7.0), s.giro(0.0, 1.0));
+    banqueta(&mut o.m, s.p(-1.4, -5.4), s.giro(0.0, 1.0));
     visitas(&mut o.m, s.p(-4.4, 13.9), s.giro(0.0, 1.0));
     visitas(&mut o.m, s.p(4.4, -14.5), s.giro(0.0, -1.0));
     basurero(&mut o.m, s.p(7.4, 9.6));
@@ -793,7 +797,7 @@ pub fn areas() -> Vec<Piezas> {
         let d = v2(g.cos(), g.sin());
         banqueta(&mut o.m, c + d * (r - 1.5), mira(-d));
     }
-    columpio(&mut o, v2(19.4, 118.4), 0.35, AMARILLO, TERRACOTA);
+    columpio(&mut o, v2(17.9, 118.6), 0.35, AMARILLO, TERRACOTA);
     columpio(&mut o, v2(16.9, 105.6), 1.1, AZUL, VERDE);
     banqueta(&mut o.m, v2(25.0, 125.4), mira(v2(-1.0, 0.3)));
     v.push(o);
@@ -1067,7 +1071,7 @@ pub fn arbustos() -> (Vec<Copia>, Vec<Copia>) {
             }
         }
     }
-    for p in [v2(12.0, 30.4), v2(15.4, 27.4), v2(12.6, 21.8), v2(17.4, 21.4), v2(17.6, 121.6), v2(-152.6, -35.4), v2(-154.6, 2.4), v2(205.4, -72.6), v2(180.0, -67.6)] {
+    for p in [v2(13.6, 33.0), v2(16.7, 26.2), v2(12.2, 21.8), v2(17.4, 21.4), v2(17.6, 121.6), v2(-152.6, -35.4), v2(-154.6, 2.4), v2(205.4, -72.6), v2(180.0, -67.6)] {
         for _ in 0..3 {
             let q = p + v2(az.en(-0.5, 0.5), az.en(-0.5, 0.5));
             let e = az.en(0.6, 1.0);
@@ -1291,5 +1295,16 @@ mod pruebas {
         for (c, r) in obstaculos() {
             assert!(dist_sendero(c) > r - 0.35 || (c - PABELLON).len() < 9.0, "{c:?} estorba en un sendero");
         }
+        // Lo mismo con todo lo que se dibuja de la altura de un tobillo a la de una persona.
+        let mut estorban: Vec<V2> = Vec::new();
+        for o in areas() {
+            for v in o.m.v.iter().filter(|v| (0.16..1.9).contains(&(v.p[1] - altura(v2(v.p[0], v.p[2]))))) {
+                let p = v2(v.p[0], v.p[2]);
+                if dist_sendero(p) < -0.05 && dist_calle(p) > ACERA && (p - PABELLON).len() > 9.0 && estorban.iter().all(|q| (*q - p).len() > 1.5) {
+                    estorban.push(p);
+                }
+            }
+        }
+        assert!(estorban.is_empty(), "sobre un sendero: {estorban:?}");
     }
 }

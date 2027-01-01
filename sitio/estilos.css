@@ -26,14 +26,14 @@ button, input { font: inherit; color: inherit; }
 body::before { content: ""; position: fixed; inset: 0; background: #9fb6c4 url(portada.jpg) 62% 50% / cover no-repeat; }
 
 /* ---- cabecera: la fascia del pórtico */
-#cabecera { position: fixed; inset: 0 0 auto 0; z-index: 10; display: flex; align-items: center; gap: 28px; padding: 12px var(--borde); transition: background .35s, translate .35s; }
-#cabecera .marca { display: block; line-height: 0; margin-right: auto; opacity: 0; transition: opacity .35s; }
+#cabecera { position: fixed; inset: 0 0 auto 0; z-index: 10; display: flex; align-items: center; gap: 28px; padding: 12px var(--borde); transition: background .35s, translate .35s, opacity .45s, visibility .45s; }
+#cabecera .marca { display: block; line-height: 0; margin-right: auto; opacity: 0; visibility: hidden; transition: opacity .35s, visibility .35s; }
 #cabecera .rotulo { height: 26px; width: auto; fill: var(--rotulo); }
 #cabecera nav { display: flex; gap: 26px; }
 #cabecera nav a { text-decoration: none; padding: 8px 0; text-shadow: 0 1px 10px rgb(10 18 28 / .55); }
 #cabecera nav a:hover { text-decoration: underline; text-decoration-color: var(--madera); text-decoration-thickness: 2px; }
 .bajo #cabecera { background: var(--noche); }
-.bajo #cabecera .marca { opacity: 1; }
+.bajo #cabecera .marca, .sin-maqueta #cabecera .marca { opacity: 1; visibility: visible; }
 .bajo #cabecera nav a { text-shadow: none; }
 
 /* ---- botones */
@@ -59,7 +59,7 @@ h2 { font: 400 clamp(33px, 3.3vw, 46px)/1.08 Prados, Georgia, serif; text-wrap: 
 .correo { font-size: clamp(19px, 2vw, 24px); overflow-wrap: anywhere; }
 
 /* ---- recorrido: cada tramo deja su losa quieta mientras la cámara se acomoda */
-#contenido { position: relative; z-index: 2; pointer-events: none; }
+#contenido { position: relative; z-index: 2; pointer-events: none; transition: opacity .45s, visibility .45s; }
 #contenido .losa, #contenido a, #contenido button { pointer-events: auto; }
 /* Cada sección descansa cuando su centro queda al centro de la pantalla: los enlaces deben parar ahí, no donde empieza. */
 .tramo { min-height: 190vh; min-height: 190svh; scroll-margin-top: -45svh; padding: 0 var(--borde); display: flex; flex-direction: column; justify-content: center; }
@@ -96,7 +96,7 @@ h2 { font: 400 clamp(33px, 3.3vw, 46px)/1.08 Prados, Georgia, serif; text-wrap: 
 .lista #titular .rotulo { opacity: 0; }
 .inicio > .losa { position: sticky; top: auto; bottom: 34px; translate: none; margin: auto 0 34px; max-width: 27rem; }
 
-#pie { position: relative; z-index: 2; background: var(--noche); color: var(--tenue); padding: 30px var(--borde) 90px; font-size: 15px; }
+#pie { position: relative; z-index: 2; background: var(--noche); color: var(--tenue); padding: 30px var(--borde) 90px; font-size: 15px; transition: opacity .45s, visibility .45s; }
 #pie p { max-width: 74ch; }
 #pie p + p { margin-top: 8px; }
 
@@ -109,7 +109,7 @@ h2 { font: 400 clamp(33px, 3.3vw, 46px)/1.08 Prados, Georgia, serif; text-wrap: 
 .toca #maqueta { cursor: pointer; }
 
 /* ---- hora y clima */
-#mandos { position: fixed; right: max(20px, env(safe-area-inset-right, 0px)); bottom: max(20px, env(safe-area-inset-bottom, 0px)); z-index: 8; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+#mandos { position: fixed; right: max(20px, env(safe-area-inset-right, 0px)); bottom: max(20px, env(safe-area-inset-bottom, 0px)); z-index: 8; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; transition: opacity .45s, visibility .45s; }
 #abre-mandos { background: var(--noche); color: var(--rotulo); border-color: var(--noche); box-shadow: 0 10px 30px -8px rgb(8 14 22 / .5); }
 #abre-mandos:hover, #abre-mandos[aria-expanded=true] { background: var(--noche2); border-color: var(--noche2); }
 #tablero { width: min(21rem, calc(100vw - 40px)); padding: 20px 20px 22px; background: var(--noche); box-shadow: 0 24px 60px -18px rgb(8 14 22 / .6); font-size: 16px; }
@@ -147,11 +147,29 @@ fieldset input:focus-visible + span { outline: 3px solid var(--poste); outline-o
 .paseando { overflow: hidden; height: 100dvh; }
 .paseando #maqueta { touch-action: none; cursor: grab; }
 .paseando #maqueta:active { cursor: grabbing; }
-.paseando #contenido, .paseando #cabecera, .paseando #pie { visibility: hidden; }
+.paseando #contenido, .paseando #cabecera, .paseando #pie { opacity: 0; visibility: hidden; }
 @media (pointer: coarse) { .paseando #palanca, .paseando #brinca { display: block; } .paseando #mandos { display: none; } }
 #aviso { position: fixed; left: 50%; top: 88px; translate: -50% -14px; z-index: 12; width: max-content; max-width: min(34rem, calc(100vw - 40px)); padding: 15px 22px; background: var(--rotulo); color: #1a2430; box-shadow: 0 20px 50px -14px rgb(8 14 22 / .5); opacity: 0; transition: opacity .3s, translate .3s; pointer-events: none; }
 #aviso.sale { opacity: 1; translate: -50% 0; }
 .paseando #aviso { top: auto; bottom: 40px; }
+
+/* ---- el ojo: apaga la página y deja la maqueta sola; al bajar, todo vuelve. Arriba ocupa el lugar de la marca */
+#ojo { position: fixed; left: var(--borde); top: 12px; z-index: 11; display: inline-flex; align-items: center; gap: 10px; min-width: 44px; height: 44px; padding: 0 10px; border: 0; background: var(--noche); color: var(--rotulo); font-size: 16px; cursor: pointer; box-shadow: 0 10px 30px -8px rgb(8 14 22 / .5); transition: opacity .45s, visibility .45s, background .18s; }
+#ojo:hover { background: var(--noche2); }
+#ojo svg { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#ojo .parpado { transform-origin: 12px 12px; }
+#ojo circle { fill: currentColor; stroke: none; }
+#ojo span, #ojo .raya { display: none; }
+.solo #ojo span, .solo #ojo .raya { display: inline; }
+.bajo #ojo, .paseando #ojo, .sin-maqueta #ojo { opacity: 0; visibility: hidden; }
+.solo #cabecera, .solo #contenido, .solo #pie, .solo #mandos, .solo #globo { opacity: 0; visibility: hidden; }
+/* Si nadie toca nada, el ojo también se esconde. */
+.solo.quieto #ojo:not(:focus-visible) { opacity: 0; }
+@media (hover: hover) {
+  .solo.quieto #ojo:hover { opacity: 1; }
+  #ojo:hover .parpado { animation: parpadea .32s ease-in-out; }
+}
+@keyframes parpadea { 50% { transform: scaleY(.08); } }
 
 /* ---- postal */
 dialog { border: 0; padding: 26px; background: var(--noche); color: var(--rotulo); max-width: min(60rem, calc(100vw - 24px)); }
@@ -178,6 +196,7 @@ progress::-moz-progress-bar { background: var(--poste); }
   #cabecera { gap: 14px; padding-block: 10px; }
   #cabecera nav { display: none; }
   #cabecera .rotulo { height: 22px; }
+  #ojo { top: 10px; }
   .tramo > .losa { position: sticky; top: auto; bottom: 84px; translate: none; margin: 70svh 0 84px; padding: 36px 24px 26px; }
   .tramo.der > .losa { align-self: flex-start; }
   .tramo { min-height: 175svh; scroll-margin-top: -37.5svh; justify-content: flex-end; }
@@ -200,9 +219,9 @@ progress::-moz-progress-bar { background: var(--poste); }
 /* El formulario es alto: en pantallas bajas corre con la página en vez de quedarse quieto. */
 @media (max-height: 700px) { #comunidad > .losa { position: relative; top: auto; translate: none; margin: 70svh 0 0; } }
 @media (max-height: 560px) and (orientation: landscape) { .losa { padding: 28px 24px 20px; } h2 { font-size: 28px; } .entrada { font-size: 17px; } }
-@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; animation-duration: .01ms !important; } }
 .sin-maqueta .tramo, .sin-maqueta #comunidad { min-height: auto; padding-block: 48px; scroll-margin-top: 76px; }
 .sin-maqueta .tramo > .losa { position: relative; top: auto; bottom: auto; translate: none; margin: 0; }
 .sin-maqueta .inicio { min-height: 100svh; }
 .sin-maqueta .inicio > .losa { margin-top: auto; }
-@media print { #maqueta, #mandos, #globo, #carga, body::before { display: none; } body { background: #fff; } .losa { box-shadow: none; } }
+@media print { #maqueta, #mandos, #ojo, #globo, #carga, body::before { display: none; } body { background: #fff; } .losa { box-shadow: none; } }

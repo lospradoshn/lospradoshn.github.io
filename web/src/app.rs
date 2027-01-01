@@ -102,6 +102,14 @@ pub struct App {
     toma_dicha: usize,
     segundo: f64,
     aviso: u32,
+    /// La página está apagada y solo se ve la maqueta. Guarda la altura del scroll: al bajar de ahí, vuelve.
+    pub sola: Option<f64>,
+    /// Qué tan apagada está, de 0 a 1, para que la vista se acomode con calma.
+    sola_k: f32,
+    /// Cuánto se corre la escena en la pantalla por eso. El rótulo se corre igual.
+    centra: f32,
+    /// Cuándo fue la última vez que la persona movió o tocó algo.
+    toque: f32,
     /// Para pruebas y capturas: cámara fija o toma fija.
     pub fija: Option<Camara>,
     pub p_fijo: Option<f32>,
@@ -170,6 +178,10 @@ impl App {
             toma_dicha: usize::MAX,
             segundo: 0.0,
             aviso: 0,
+            sola: None,
+            sola_k: 0.0,
+            centra: 0.0,
+            toque: 0.0,
             fija: None,
             p_fijo: None,
         };
@@ -252,6 +264,39 @@ impl App {
         });
     }
 
+    // ------------------------------------------------------------ la maqueta sola
+
+    /// Apaga la página y deja solo la maqueta, o la vuelve a encender.
+    pub fn a_solas(&mut self, si: bool) {
+        if si == self.sola.is_some() {
+            return;
+        }
+        self.sola = si.then(|| ventana().scroll_y().unwrap_or(0.0));
+        clase(&self.partes.cuerpo, "solo", si);
+        let b = id("ojo");
+        for k in ["aria-label", "title"] {
+            let _ = b.set_attribute(k, if si { "Mostrar la página" } else { "Ver solo la maqueta" });
+        }
+        self.despierta();
+    }
+
+    /// La persona movió o tocó algo: el ojo se vuelve a ver.
+    pub fn despierta(&mut self) {
+        self.toque = self.t;
+        clase(&self.partes.cuerpo, "quieto", false);
+    }
+
+    /// Con la página apagada, basta bajar un poco para que vuelva. Mientras tanto, el ojo se esconde si nadie lo busca.
+    fn vigila(&mut self, y: f64) {
+        let Some(desde) = self.sola else { return };
+        if y > desde + 24.0 {
+            self.a_solas(false);
+        } else {
+            self.sola = Some(desde.min(y));
+            clase(&self.partes.cuerpo, "quieto", self.t - self.toque > 3.5);
+        }
+    }
+
     // ------------------------------------------------------------ paseo
 
     /// ¿El punto de la pantalla (en píxeles) cae sobre Praditos?
@@ -284,6 +329,7 @@ impl App {
         if self.paseo.is_some() {
             return;
         }
+        self.a_solas(false);
         self.enlace = Some(Enlace { de: self.cam, falta: 1.0, dura: 1.1, arco: 0.0 });
         let terreno = self.terreno.get_or_insert_with(Terreno::default);
         let i = (self.p.round() as usize).min(TOMAS.len() - 1);
@@ -453,13 +499,19 @@ impl App {
         // En la portada el árbol queda a la derecha del texto; en vertical, la escena sube para dejar la losa abajo.
         let inicio = 1.0 - suave(0.0, 0.5, self.p);
         let corre = v2(texto_x + 0.13 * inicio * ancho, mezcla(0.26, 0.0, ancho) - 0.15 * inicio * ancho);
+        // Sin la página encima no hay a qué dejarle lugar: la escena se va al centro.
+        self.sola_k += (if self.sola.is_some() { 1.0 } else { 0.0 } - self.sola_k) * if self.sereno { 1.0 } else { 1.0 - (-dt * 3.0).exp() };
+        self.centra = (-0.04 - corre.y) * self.sola_k;
+        let corre = corre + v2(0.0, self.centra);
         self.raton = self.raton.lerp(self.raton_meta, 1.0 - (-dt * 3.0).exp());
         let dir = (v.mira - v.ojo).norm();
         let der = dir.cross(V3::ARRIBA).norm();
         let k = (v.mira - v.ojo).len() * 0.012;
-        let vaiven = if self.sereno { 0.0 } else { 1.0 };
-        let ojo =
-            v.ojo + der * ((self.raton.x + 0.35 * (self.t * 0.21).sin()) * k * vaiven) + V3::ARRIBA * ((self.raton.y * 0.6 + 0.25 * (self.t * 0.17).cos()) * k * vaiven);
+        let vaiven = if self.sereno { 0.0 } else { k };
+        // Con la maqueta sola pesa menos el ratón, que se quedó en la esquina del ojo, y más el vaivén propio.
+        let raton = self.raton * (1.0 - 0.75 * self.sola_k);
+        let (x, y) = (raton.x + (0.35 + 0.75 * self.sola_k) * (self.t * 0.21).sin(), raton.y * 0.6 + 0.25 * (self.t * 0.17).cos());
+        let ojo = v.ojo + der * (x * vaiven) + V3::ARRIBA * (y * vaiven);
         let ojo = v3(ojo.x, ojo.y.max(piso(ojo.xz()) + 0.7), ojo.z);
         Camara { ojo, mira: v.mira, fov, corre, foco: [0.5 + corre.y * 0.5, 0.15, v.maqueta] }
     }
@@ -624,7 +676,7 @@ impl App {
         let r = self.partes.titular.get_bounding_client_rect();
         let (w, h) = (self.lienzo.client_width() as f64, self.lienzo.client_height() as f64);
         let x = |v: f64| (v / w * 2.0 - 1.0) as f32;
-        let y = |v: f64| (1.0 - v / h * 2.0) as f32;
+        let y = |v: f64| (1.0 - v / h * 2.0) as f32 + self.centra;
         Some(([x(r.left()), y(r.bottom()), x(r.right()), y(r.top())], 1.0 - suave(0.25, 0.7, self.p)))
     }
 
@@ -634,6 +686,7 @@ impl App {
         let y = ventana().scroll_y().unwrap_or(0.0);
         let alto = self.lienzo.client_height() as f64;
         clase(&self.partes.cuerpo, "bajo", y > alto * 0.45);
+        self.vigila(y);
         // En la última sección hay un formulario: en celular se le deja libre la esquina.
         clase(&self.partes.cuerpo, "llenando", self.p > TOMAS.len() as f32 - 1.6);
         self.globo(cam);
@@ -663,7 +716,8 @@ impl App {
             }
         } else {
             let c = ["", ", con cielo claro", ", con nubes", ", con lluvia"][self.modo_clima as usize & 3];
-            format!("La maqueta muestra las {}{c}.", dice_hora(h)).replace("las 1:", "la 1:")
+            // «a. m.» ya trae su punto.
+            format!("La maqueta muestra las {}{c}{}", dice_hora(h), if c.is_empty() { "" } else { "." }).replace("las 1:", "la 1:")
         };
         texto(&self.partes.ahora, &dice);
     }
@@ -672,7 +726,7 @@ impl App {
     fn globo(&mut self, cam: &Camara) {
         let g = &self.partes.globo;
         let i = self.p.round() as usize;
-        let quieta = (self.p - i as f32).abs() < 0.17 && self.paseo.is_none() && self.enlace.is_none() && self.fija.is_none();
+        let quieta = (self.p - i as f32).abs() < 0.17 && self.paseo.is_none() && self.enlace.is_none() && self.fija.is_none() && self.sola.is_none();
         let Some(a) = self.e.actor.filter(|_| quieta) else {
             clase(g, "habla", false);
             return;

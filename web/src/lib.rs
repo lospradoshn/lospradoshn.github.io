@@ -128,8 +128,9 @@ fn lista(e: Escena, lienzo: HtmlCanvasElement) {
             n += 1;
             if n == 2 {
                 clase(&cuerpo(), "lista", true);
-                id("mandos").set_hidden(false);
-                id("pasea").set_hidden(false);
+                for n in ["mandos", "pasea", "ojo"] {
+                    id(n).set_hidden(false);
+                }
             }
             if fijo > 0 && n >= fijo {
                 anota("cuadro listo");
@@ -406,6 +407,20 @@ fn eventos() {
         }
     });
 
+    // ---- el ojo de la esquina: la maqueta sola
+    escucha(&id("ojo"), "click", |_: Event| {
+        con(|a| a.a_solas(a.sola.is_none()));
+    });
+    for t in ["pointermove", "pointerdown", "keydown"] {
+        escucha(&w, t, |_: Event| {
+            con(|a| {
+                if a.sola.is_some() {
+                    a.despierta();
+                }
+            });
+        });
+    }
+
     // ---- hora y clima
     let abre = id("abre-mandos");
     escucha(&abre, "click", |_: Event| {
@@ -495,6 +510,9 @@ fn eventos() {
     escucha(&w, "keydown", |e: KeyboardEvent| {
         con(|a| {
             if a.paseo.is_none() {
+                if e.code() == "Escape" {
+                    a.a_solas(false);
+                }
                 return;
             }
             let k = tecla(&e);

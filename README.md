@@ -25,6 +25,7 @@ En la PC de la administración, `.\ver.ps1` hace lo mismo con el toolchain corre
 
 - **Recorrido:** al bajar por la página, la cámara vuela de una sección a la siguiente.
 - **Hora y clima reales:** el sol y la luna se calculan para El Progreso; el clima es de Open-Meteo. En «Hora y clima» se pueden cambiar.
+- **El ojo de la esquina:** al inicio de la página, apaga los textos y deja la maqueta sola. Al bajar, todo vuelve.
 - **Paseo con Praditos:** se maneja a la ardilla con teclado o con el dedo y se buscan siete semillas repartidas en los parques. Empieza al darle clic a Praditos en cualquier parte del recorrido; si va volando, primero baja en su hoja.
 - **Lluvia de peces**, por la tradición de Yoro. Sale con el clima «Lluvia» o al completar el paseo.
 - **Postal:** toma una foto de la vista, la enmarca y la guarda o comparte.
@@ -40,7 +41,7 @@ Para enseñar una vista exacta sirve la dirección: `/?hora=18.1&clima=1&toma=4`
 | Textos, enlaces y correo | `taller/src/pagina.rs` |
 | Colores y diseño | `sitio/estilos.css` |
 | Lo que dice Praditos y las tomas de cámara | `mundo/src/tomas.rs` |
-| Calles, muro, parques, lotes y árboles grandes | `mundo/src/trazado.rs` |
+| Calles, muro, parques, senderos, lotes y árboles grandes | `mundo/src/trazado.rs` |
 | Kioscos, juegos, bancas y lo que hay en cada parque | `mundo/src/parque.rs` |
 | Pórtico, caseta, portones, trancas y jardineras | `mundo/src/portico.rs` |
 | Muro con su cerca, salida secundaria, muritos, malla, cadenas y cables | `mundo/src/lindero.rs` |
@@ -70,9 +71,9 @@ El sitio no usa cookies ni guarda datos de quien lo visita.
 cargo test
 ```
 
-Revisan, entre otras cosas, que ninguna casa invada la calle ni toque el muro, que haya lotes contra el muro por los cuatro lados, que cada calle se una a la otra en una sola línea, que las rampas sigan el bordillo, que los vehículos pasen por su carril (y no por la caseta) a menos de 20 km/h y con la tranca arriba, que la cola de Praditos no le atraviese la cabeza y que el sol salga a la hora correcta.
+Revisan, entre otras cosas, que ninguna casa invada la calle ni toque el muro, que haya lotes contra el muro por los cuatro lados, que cada calle se una a la otra en una sola línea, que las rampas sigan el bordillo, que los senderos midan lo mismo de punta a punta y nada los estorbe, que la cadena encierre todo el parqueo del parque principal, que los vehículos pasen por su carril (y no por la caseta) a menos de 20 km/h y con la tranca arriba, que la cola de Praditos no le atraviese la cabeza y que el sol salga a la hora correcta.
 
-Hay dos cuentas que se repiten en Rust y en los sombreadores, y deben cambiarse juntas: la altura del suelo (`trazado::altura` y `cesped.glsl`) y la distancia a la orilla de la calle (`trazado::dist_orilla` y `mapa.frag`).
+Hay tres cuentas que se repiten en Rust y en los sombreadores, y deben cambiarse juntas: la altura del suelo (`trazado::altura` y `cesped.glsl`), la distancia a la orilla de la calle (`trazado::Orilla` y `mapa.frag`) y la distancia a los senderos (`trazado::dist_sendero` y `plano.glsl`).
 
 ## Publicar
 

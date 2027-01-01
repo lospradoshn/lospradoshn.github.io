@@ -1,6 +1,6 @@
-in vec3 vC;
-in vec3 vP;
-in vec2 vL;
+centroid in vec3 vC;
+centroid in vec3 vP;
+centroid in vec2 vL;
 uniform sampler2D uMapaB;
 out vec4 o;
 void main() {

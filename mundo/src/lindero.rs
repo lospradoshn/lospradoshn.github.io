@@ -238,12 +238,12 @@ pub fn bardas() -> Vec<(Vec<V2>, bool)> {
     ]
 }
 
-/// Postes cortos con cadena colgando entre ellos.
+/// Postes cortos con cadena colgando entre ellos, a menos de dos metros uno del otro.
 pub fn cadena(o: &mut Piezas, puntos: &[V2]) {
     let k = pinta(0xb9bec0, 0.45, Mat::Metal);
     let mut postes: Vec<V2> = Vec::new();
     for w in puntos.windows(2) {
-        let n = ((w[1] - w[0]).len() / 2.1).round().max(1.0) as usize;
+        let n = ((w[1] - w[0]).len() / 1.9).round().max(1.0) as usize;
         for i in 0..=n {
             let p = w[0].lerp(w[1], i as f32 / n as f32);
             if postes.last().is_none_or(|q| (*q - p).len() > 0.1) {
@@ -260,7 +260,7 @@ pub fn cadena(o: &mut Piezas, puntos: &[V2]) {
     }
 }
 
-/// Dónde cuelgan cadenas: el frente de los parques con estacionamiento y el final de la calle norte.
+/// Dónde cuelgan cadenas: el frente de los parques con estacionamiento y el parqueo del parque principal.
 pub fn cadenas() -> Vec<Vec<V2>> {
     let solar = |s: &Solar, p: [(f32, f32); 3]| p.map(|(x, y)| s.p(x, y)).to_vec();
     vec![
@@ -269,23 +269,9 @@ pub fn cadenas() -> Vec<Vec<V2>> {
         solar(&SOLAR_TORRES, [(-9.2, 13.4), (4.3, 13.4), (5.0, 17.9)]),
         solar(&SOLAR_TORRES, [(9.2, -14.0), (-2.4, -14.0), (-3.6, -18.4)]),
         vec![v2(-150.2, -27.6), v2(-156.0, -26.0), v2(-157.6, -6.6), v2(-152.6, -4.0)],
-        // Frente al kiosco grande, entre él y donde se parquea: los puntos van en el marco del kiosco.
-        [
-            (-9.0, -8.0),
-            (-9.7, -5.7),
-            (-11.1, -3.7),
-            (-11.5, -1.8),
-            (-12.1, 0.0),
-            (-13.2, 1.6),
-            (-13.8, 3.1),
-            (-14.1, 4.5),
-            (-12.6, 6.0),
-            (-10.1, 7.5),
-            (-10.1, 8.9),
-            (-10.5, 10.2),
-        ]
-        .map(|(x, z)| PABELLON + v2(x, z).y(0.0).gira_y(PABELLON_GIRO).xz())
-        .to_vec(),
+        // El parqueo del parque principal queda cerrado: la cadena sale del murito del norte, pasa frente al kiosco grande,
+        // retrocede junto a su costado, baja hacia el sur y vuelve hasta el otro murito.
+        [(3.95, -9.5), (12.5, -9.5), (12.5, 4.7), (19.5, 4.7), (19.5, 24.5), (4.97, 28.8)].map(|(s, t)| del_parqueo(s, t)).to_vec(),
     ]
 }
 
@@ -369,5 +355,35 @@ mod pruebas {
             }
         }
         assert!((800..4000).contains(&cables().len()), "{}", cables().len());
+    }
+
+    /// Del parqueo del parque principal no se sale sin topar con la cadena, con un murito o con la calle.
+    #[test]
+    fn la_cadena_encierra_el_parqueo() {
+        let bardas = bardas();
+        let mut tope: Vec<(V2, V2)> = bardas.iter().map(|b| &b.0).chain(&cadenas()).flat_map(|p| p.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()).collect();
+        // La entrada: de la punta de un murito a la del otro.
+        let punta = |p: V2| bardas.iter().flat_map(|b| [b.0[0], *b.0.last().unwrap()]).min_by(|a, b| (*a - p).len().total_cmp(&(*b - p).len())).unwrap();
+        tope.push((punta(del_parqueo(3.0, -6.0)), punta(del_parqueo(-3.0, 7.0))));
+        let (n, e) = (360usize, 0.25);
+        let o = del_parqueo(8.0, 3.0) - v2(1.0, 1.0) * (n as f32 * 0.5 * e);
+        let (mut visto, mut cola, mut area) = (vec![false; n * n], vec![(n / 2, n / 2)], 0);
+        while let Some((i, j)) = cola.pop() {
+            let p = o + v2(i as f32, j as f32) * e;
+            if std::mem::replace(&mut visto[i * n + j], true) || tope.iter().any(|(a, b)| dist_seg(p, *a, *b) < 0.2) {
+                continue;
+            }
+            area += 1;
+            assert!((1..n - 1).contains(&i) && (1..n - 1).contains(&j), "se sale por {p:?}");
+            cola.extend([(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]);
+        }
+        let area = area as f32 * e * e;
+        println!("parqueo de {area:.0} m²");
+        assert!((380.0..620.0).contains(&area), "{area}");
+        // Y todo lo que tiene grava queda adentro.
+        for (c, _, _) in &GRAVA[1..] {
+            let q = (*c - o) / e;
+            assert!(visto[q.x.round() as usize * n + q.y.round() as usize], "{c:?}");
+        }
     }
 }
