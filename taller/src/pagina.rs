@@ -7,7 +7,6 @@ const SITIO: &str = "https://lospradoshn.com";
 const PORTAL: &str = "https://gateguard.lospradoshn.com/";
 const CORREO: &str = "lospradoshn@gmail.com";
 const MAPA: &str = "https://www.google.com/maps/search/?api=1&query=Residencial+Los+Prados+El+Progreso+Yoro";
-const DESARROLLADORA: &str = "https://desarrolloshn.com/residencial-los-prados-el-progreso.html";
 const TITULO: &str = "Residencial Los Prados, El Progreso, Yoro";
 const RESUMEN: &str =
     "Residencial en El Progreso, Yoro, Honduras. Recorra su maqueta en 3D con la hora y el clima de este momento, entre al portal o escriba a la asociación de vecinos.";
@@ -39,7 +38,7 @@ fn tramos() -> Vec<Tramo> {
     let t = |id, lado, titulo, cuerpo: String| Tramo { id, lado, titulo, cuerpo };
     vec![
         t("arbol", "izq", "El árbol del logo existe", "<p>Está en el parque. Las gradas curvas y la plazoleta redonda que aparecen en el logo de Los Prados también son reales.</p>".into()),
-        t("parque", "der", "El parque", "<p>Un sendero circular rodea los juegos y llega al kiosco, al pabellón y a la plazoleta. Hay columpios, bancas y campo libre para jugar pelota.</p>".into()),
+        t("parque", "der", "El parque", "<p>Un sendero redondo rodea los juegos y llega a los dos kioscos y a la plazoleta. Hay columpios, bancas y una cancha de césped.</p>".into()),
         t(
             "calles",
             "izq",
@@ -50,7 +49,7 @@ fn tramos() -> Vec<Tramo> {
             "entrada",
             "der",
             "La entrada",
-            format!(r#"<p>El ingreso se maneja con GateGuard. Si vive en Los Prados, entre al portal con su usuario.</p><p class="botones"><a class="boton" href="{PORTAL}">Entrar al portal</a></p><p class="nota">¿Todavía no tiene usuario? Pídalo a <a href="mailto:{CORREO}?subject=Usuario%20de%20GateGuard">{CORREO}</a>.</p>"#),
+            format!(r#"<p>El ingreso se maneja con GateGuard. Los propietarios entran al portal con su usuario.</p><p class="botones"><a class="boton" href="{PORTAL}">Entrar al portal</a></p><p class="nota">El usuario es solo para propietarios. Si usted lo es y todavía no lo tiene, pídalo a <a href="mailto:{CORREO}?subject=Usuario%20de%20GateGuard">{CORREO}</a>.</p>"#),
         ),
         t(
             "lugar",
@@ -65,7 +64,26 @@ fn tramos() -> Vec<Tramo> {
             "izq",
             "Escríbanos",
             format!(
-                r#"<p>Atiende la Asociación Comunitaria Residencial Los Prados.</p><p class="correo"><a href="mailto:{CORREO}">{CORREO}</a></p><p class="botones"><a class="boton" href="mailto:{CORREO}">Enviar correo</a><button class="boton hueco" id="copia" type="button" data-correo="{CORREO}">Copiar correo</button></p><p class="nota">Los lotes y las casas nuevas los vende la <a href="{DESARROLLADORA}" rel="noopener">desarrolladora</a>.</p>"#
+                r#"<p>Atiende la Asociación Comunitaria Residencial Los Prados.</p><p class="correo"><a href="mailto:{CORREO}">{CORREO}</a></p><p class="botones"><a class="boton" href="mailto:{CORREO}">Enviar correo</a><button class="boton hueco" id="copia" type="button" data-correo="{CORREO}">Copiar correo</button></p>"#
+            ),
+        ),
+        t(
+            "comunidad",
+            "izq",
+            "¿Quiere ser parte de la comunidad?",
+            format!(
+                r#"<p>Casi todos los lotes ya tienen dueño, pero hay vecinos que quieren vender su casa o su lote. Déjenos sus datos y se los compartimos.</p>
+<form id="interes" action="mailto:{CORREO}" method="post" enctype="text/plain" data-correo="{CORREO}">
+<div class="par"><p class="campo"><label for="i-nombre">Nombre</label><input id="i-nombre" name="Nombre" autocomplete="name" maxlength="80" required></p>
+<p class="campo"><label for="i-contacto">Teléfono o correo</label><input id="i-contacto" name="Contacto" maxlength="80" required></p></div>
+<div class="par"><fieldset><legend>¿Qué busca?</legend>
+<label><input type="radio" name="Busca" value="casa"><span>Casa</span></label><label><input type="radio" name="Busca" value="lote"><span>Lote</span></label><label><input type="radio" name="Busca" value="casa o lote" checked><span>Ambos</span></label>
+</fieldset>
+<p class="campo"><label for="i-mensaje">Mensaje (opcional)</label><textarea id="i-mensaje" name="Mensaje" rows="1" maxlength="400"></textarea></p></div>
+<p class="acepta"><input type="checkbox" id="i-acepta" name="Acepta" value="sí" required><label for="i-acepta">Acepto que compartan estos datos con residentes que quieren vender su casa o su lote.</label></p>
+<p class="botones"><button class="boton" type="submit">Enviar por correo</button><button class="boton hueco" id="copia-datos" type="button">Copiar los datos</button></p>
+<p class="nota" id="interes-dice" role="status">Se abre su correo con todo escrito; solo falta enviarlo. Si después quiere que los borremos, escríbanos.</p>
+</form>"#
             ),
         ),
     ]
@@ -80,7 +98,7 @@ fn cabeza(titulo: &str, resumen: &str, css: &str, extra: &str) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{titulo}</title>
 <meta name="description" content="{resumen}">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://api.open-meteo.com; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://api.open-meteo.com; manifest-src 'self'; base-uri 'none'; form-action mailto:">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#131a24">
 <link rel="icon" href="icono.svg" type="image/svg+xml">
@@ -128,7 +146,7 @@ fn inicio(css: &str, js: &str) -> String {
 <canvas id="maqueta" aria-hidden="true"></canvas>
 <header id="cabecera">
 <a class="marca" href="#inicio" aria-label="Residencial Los Prados, inicio">{logo_cab}</a>
-<nav aria-label="Secciones"><a href="#parque">El parque</a><a href="#lugar">Dónde queda</a><a href="#contacto">Contacto</a></nav>
+<nav aria-label="Secciones"><a href="#parque">El parque</a><a href="#lugar">Dónde queda</a><a href="#contacto">Contacto</a><a href="#comunidad">Vivir aquí</a></nav>
 <a class="boton chico" href="{PORTAL}">Entrar al portal</a>
 </header>
 <main id="contenido">
@@ -143,9 +161,9 @@ fn inicio(css: &str, js: &str) -> String {
 {secciones}</main>
 <footer id="pie">
 <p>Asociación Comunitaria Residencial Los Prados. El Progreso, Yoro, Honduras.</p>
-<p>Este sitio no usa cookies ni guarda datos de quien lo visita. El clima es de <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a>. La maqueta está hecha en Rust, sin fotos ni modelos descargados.</p>
+<p>Este sitio no usa cookies ni guarda datos de quien lo visita. El clima es de <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a>. La maqueta no tiene fotos ni modelos descargados.</p>
 </footer>
-<p id="globo" aria-hidden="true"></p>
+<div id="globo" aria-hidden="true"><span id="dice"></span><small class="raton">Haga clic en mí y paseamos.</small><small class="dedo">Tóqueme y paseamos.</small></div>
 <aside id="mandos" aria-label="Ajustes de la maqueta" hidden>
 <div id="tablero" hidden>
 <p class="fila"><label for="hora">Hora</label><output id="hora-dice" for="hora"></output></p>
@@ -155,6 +173,7 @@ fn inicio(css: &str, js: &str) -> String {
 </fieldset>
 <p class="fila"><label for="casas">Casas construidas</label><output id="casas-dice" for="casas"></output></p>
 <input type="range" id="casas" min="0" max="100" step="1" value="52">
+<p class="botones"><button type="button" id="pasea-aqui">Pasear con Praditos desde aquí</button></p>
 <p class="botones"><button type="button" id="ahora-mismo">Volver a este momento</button><button type="button" id="sonido" aria-pressed="false">Sonido</button><button type="button" id="postal">Tomar una postal</button></p>
 <p class="botones" id="caja-peces" hidden><button type="button" id="peces">¿Y si llueven peces?</button></p>
 </div>
@@ -259,7 +278,10 @@ mod pruebas {
     #[test]
     fn html_ordenado() {
         let h = inicio("x", "x");
-        for t in ["section", "div", "p", "a", "button", "svg", "main", "header", "footer", "aside", "dialog", "span", "h1", "h2", "fieldset", "label"] {
+        for t in [
+            "section", "div", "p", "a", "button", "svg", "main", "header", "footer", "aside", "dialog", "span", "small", "form", "textarea", "h1", "h2", "fieldset",
+            "label",
+        ] {
             let abre = h.matches(&format!("<{t} ")).count() + h.matches(&format!("<{t}>")).count();
             assert_eq!(abre, h.matches(&format!("</{t}>")).count(), "<{t}> sin cerrar");
         }
@@ -274,5 +296,12 @@ mod pruebas {
             assert!(ids.contains(&a), "#{a} no existe");
         }
         assert!(!h.contains("style=\""), "el CSP no permite estilos en línea");
+        // Una toma de la maqueta por cada sección.
+        assert_eq!(h.matches("class=\"tramo").count(), mundo::tomas::TOMAS.len());
+        // Cada campo del formulario lleva su etiqueta, y nada se comparte sin aceptarlo.
+        for c in ["i-nombre", "i-contacto", "i-mensaje", "i-acepta"] {
+            assert!(h.contains(&format!("for=\"{c}\"")), "{c} sin etiqueta");
+        }
+        assert!(h.contains("name=\"Acepta\" value=\"sí\" required"));
     }
 }

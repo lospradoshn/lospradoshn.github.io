@@ -20,7 +20,7 @@ version = "0.3.109"
 features = [
   "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam",
   "BiquadFilterNode", "BiquadFilterType", "Blob", "CanvasRenderingContext2d", "CanvasWindingRule", "Clipboard", "CssStyleDeclaration", "Document", "DomRect",
-  "DomStringMap", "DomTokenList", "Element", "Event", "EventTarget", "File", "FilePropertyBag", "FontFaceSet", "GainNode", "HtmlAnchorElement",
+  "DomStringMap", "DomTokenList", "Element", "Event", "EventTarget", "File", "FilePropertyBag", "FontFaceSet", "GainNode", "FocusOptions", "HtmlAnchorElement", "HtmlFormElement", "HtmlTextAreaElement",
   "HtmlCanvasElement", "HtmlDialogElement", "HtmlElement", "HtmlImageElement", "HtmlInputElement", "HtmlProgressElement", "KeyboardEvent",
   "Location", "MediaQueryList", "Navigator", "Node", "NodeList", "Path2d", "Performance", "PointerEvent", "Response", "ShareData",
   "StereoPannerNode", "Url", "UrlSearchParams", "WebGl2RenderingContext", "WebGlBuffer", "WebGlFramebuffer", "WebGlProgram", "WebGlQuery",

@@ -29,6 +29,7 @@ struct Partes {
     cuerpo: HtmlElement,
     titular: HtmlElement,
     globo: HtmlElement,
+    dice: HtmlElement,
     ahora: HtmlElement,
     hora_dice: HtmlElement,
     casas_dice: HtmlElement,
@@ -82,6 +83,8 @@ pub struct App {
     /// Cámara anterior y cuánto falta para soltarla, al entrar y salir del paseo.
     enlace: Option<(Camara, f32)>,
     cam: Camara,
+    /// El ratón está sobre Praditos.
+    encima: bool,
     toma_dicha: usize,
     segundo: f64,
     aviso: u32,
@@ -104,6 +107,7 @@ impl App {
             cuerpo: cuerpo(),
             titular: doc().query_selector("#titular .visual").unwrap_throw().unwrap_throw().unchecked_into(),
             globo: id("globo"),
+            dice: id("dice"),
             ahora: id("ahora"),
             hora_dice: id("hora-dice"),
             casas_dice: id("casas-dice"),
@@ -145,6 +149,7 @@ impl App {
             sereno: cumple("(prefers-reduced-motion: reduce)"),
             enlace: None,
             cam: Camara { ojo: v.ojo, mira: v.mira, fov: v.fov.to_radians(), corre: V2::default(), foco: [0.5, 0.2, 0.0] },
+            encima: false,
             toma_dicha: usize::MAX,
             segundo: 0.0,
             aviso: 0,
@@ -200,13 +205,49 @@ impl App {
 
     // ------------------------------------------------------------ paseo
 
+    /// ¿El punto de la pantalla (en píxeles) cae sobre Praditos?
+    pub fn toca_a_praditos(&self, x: f32, y: f32) -> bool {
+        let (Some(a), None) = (self.e.actor, &self.paseo) else { return false };
+        // En el aire cuenta también la hoja de la que cuelga.
+        let (alto, r) = if a.gesto == Gesto::Vuela { (1.0, 1.35) } else { (0.55, 0.72) };
+        let (q, w) = self.e.vp.proyecta(a.p + v3(0.0, alto, 0.0));
+        if w <= 0.0 {
+            return false;
+        }
+        let (pw, ph) = (self.lienzo.client_width() as f32, self.lienzo.client_height() as f32);
+        let c = v2((q.x * 0.5 + 0.5) * pw, (0.5 - q.y * 0.5) * ph);
+        // Con margen para el dedo.
+        let radio = (r * ph * 0.5 / ((self.cam.fov * 0.5).tan() * w)).max(18.0) + 8.0;
+        (c - v2(x, y)).len() < radio
+    }
+
+    /// El ratón pasó por encima: Praditos saluda y el cursor avisa que se le puede dar clic.
+    pub fn senala(&mut self, x: f32, y: f32) {
+        let si = self.toca_a_praditos(x, y);
+        if si != self.encima {
+            self.encima = si;
+            clase(&self.partes.cuerpo, "toca", si);
+        }
+    }
+
+    /// Empieza el paseo donde está Praditos en ese momento. Si va volando, primero baja en su hoja.
     pub fn empieza_paseo(&mut self) {
         if self.paseo.is_some() {
             return;
         }
         self.enlace = Some((self.cam, 1.0));
-        self.paseo = Some(Paseo::new());
-        self.terreno.get_or_insert_with(Terreno::default);
+        let terreno = self.terreno.get_or_insert_with(Terreno::default);
+        let i = (self.p.round() as usize).min(TOMAS.len() - 1);
+        self.paseo = Some(match self.e.actor {
+            // La cámara se acerca por donde ya estaba mirando, así no da la vuelta.
+            Some(a) => {
+                let d = (a.p - self.cam.ojo).xz();
+                Paseo::desde(a.p, a.giro, d.x.atan2(d.y), TOMAS[i].amigo.suelo, terreno, self.avance)
+            }
+            None => Paseo::new(),
+        });
+        self.encima = false;
+        clase(&self.partes.cuerpo, "toca", false);
         self.teclas = 0;
         clase(&self.partes.cuerpo, "paseando", true);
         id("hud").set_hidden(false);
@@ -234,7 +275,10 @@ impl App {
         clase(&self.partes.cuerpo, "paseando", false);
         id("hud").set_hidden(true);
         self.toma_dicha = usize::MAX;
-        let _ = id("pasea").focus();
+        // El foco vuelve sin mover la página: el recorrido sigue donde estaba.
+        let op = web_sys::FocusOptions::new();
+        op.set_prevent_scroll(true);
+        let _ = id("abre-mandos").focus_with_options(&op);
     }
 
     fn dice_cuenta(&self) {
@@ -378,9 +422,12 @@ impl App {
         if noche > 0.85 && matches!(gesto, Gesto::Sentado) {
             gesto = Gesto::Duerme;
         }
-        // Saluda un rato y luego descansa.
+        // Saluda un rato y luego descansa. Si le ponen el ratón encima, saluda otra vez.
         if gesto == Gesto::Saluda && (self.t % 11.0) > 6.0 {
             gesto = Gesto::Quieto;
+        }
+        if self.encima && gesto == Gesto::Quieto {
+            gesto = Gesto::Saluda;
         }
         if gesto != Gesto::Vuela {
             p.y = piso(p.xz());
@@ -470,7 +517,7 @@ impl App {
         for (tipo, c) in self.trafico.cuadro(dt) {
             self.e.en_marcha[tipo].push(copia(&M4::coloca(c.p, c.giro, c.tam), c.tinte, 0.0));
         }
-        self.e.pluma = self.trafico.pluma;
+        self.e.pluma = self.trafico.plumas;
         self.e.bandada = if self.clima.lluvia > 0.4 {
             Vec::new()
         } else {
@@ -525,6 +572,8 @@ impl App {
         let y = ventana().scroll_y().unwrap_or(0.0);
         let alto = self.lienzo.client_height() as f64;
         clase(&self.partes.cuerpo, "bajo", y > alto * 0.45);
+        // En la última sección hay un formulario: en celular se le deja libre la esquina.
+        clase(&self.partes.cuerpo, "llenando", self.p > TOMAS.len() as f32 - 1.6);
         self.globo(cam);
         if let Some(p) = &self.paseo {
             if let Some((_, s)) = p.siguiente() {
@@ -568,7 +617,7 @@ impl App {
         };
         if self.toma_dicha != i {
             self.toma_dicha = i;
-            texto(g, if a.gesto == Gesto::Duerme { "Zzz…" } else { TOMAS[i].dice });
+            texto(&self.partes.dice, if a.gesto == Gesto::Duerme { "Zzz…" } else { TOMAS[i].dice });
         }
         let cab = a.p + v3(0.0, if matches!(a.gesto, Gesto::Sentado | Gesto::Duerme) { ALTO - 0.05 } else { ALTO + 0.05 }, 0.0);
         let cab = if a.gesto == Gesto::Vuela { a.p + v3(0.0, 0.55, 0.0) } else { cab };

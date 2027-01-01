@@ -33,6 +33,7 @@ pub fn arranca() {
         sin_maqueta(&e.as_string().unwrap_or_else(|| format!("{e:?}")));
     }
     copia_correo();
+    formulario();
 }
 
 fn parametros() -> UrlSearchParams {
@@ -279,6 +280,44 @@ fn copia_correo() {
     });
 }
 
+/// Los datos de quien quiere ser vecino, como los leerá quien reciba el correo.
+fn datos_de_interes() -> String {
+    let v = |n: &str| entrada(n).value().trim().to_string();
+    let busca = doc().query_selector("input[name=Busca]:checked").ok().flatten().map(|r| r.unchecked_into::<web_sys::HtmlInputElement>().value()).unwrap_or_default();
+    let mensaje = id("i-mensaje").unchecked_into::<web_sys::HtmlTextAreaElement>().value();
+    let mut s = format!("Me interesa ser parte de Residencial Los Prados.\n\nNombre: {}\nContacto: {}\nBusco: {busca}\n", v("i-nombre"), v("i-contacto"));
+    if !mensaje.trim().is_empty() {
+        s += &format!("Mensaje: {}\n", mensaje.trim());
+    }
+    s + "\nAcepto que compartan estos datos con residentes que quieren vender su casa o su lote."
+}
+
+/// El formulario no envía nada por su cuenta: prepara el correo en el programa de la persona, o copia los datos.
+fn formulario() {
+    let f = id("interes");
+    let correo = f.dataset().get("correo").unwrap_or_default();
+    let c2 = correo.clone();
+    escucha(&f, "submit", move |e: Event| {
+        e.prevent_default();
+        let u = |s: &str| String::from(js_sys::encode_uri_component(s));
+        let datos = datos_de_interes().replace('\n', "\r\n");
+        let _ = ventana().location().set_href(&format!("mailto:{correo}?subject={}&body={}", u("Interés en Residencial Los Prados"), u(&datos)));
+        texto(&id("interes-dice"), &format!("Revise su correo: el mensaje quedó escrito y falta enviarlo. Si no se abrió, copie los datos y mándelos a {correo}."));
+    });
+    escucha(&id("copia-datos"), "click", move |_: Event| {
+        if !id("interes").unchecked_into::<web_sys::HtmlFormElement>().report_validity() {
+            return;
+        }
+        let p = ventana().navigator().clipboard().write_text(&datos_de_interes());
+        let c = c2.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let bien = wasm_bindgen_futures::JsFuture::from(p).await.is_ok();
+            let s = if bien { format!("Datos copiados. Péguelos en un correo para {c}.") } else { "No se pudo copiar. Use el botón de enviar por correo.".into() };
+            texto(&id("interes-dice"), &s);
+        });
+    });
+}
+
 fn tecla(e: &KeyboardEvent) -> u8 {
     match e.code().as_str() {
         "ArrowUp" | "KeyW" => 1,
@@ -367,9 +406,26 @@ fn eventos() {
     });
     escucha(&id("cierra"), "click", |_: Event| id("visor").unchecked_into::<HtmlDialogElement>().close());
 
-    // ---- paseo
-    escucha(&id("pasea"), "click", |_: Event| {
-        con(|a| a.empieza_paseo());
+    // ---- paseo: con los botones, o dándole clic a Praditos (o a lo que dice) en cualquier parte del recorrido
+    for b in ["pasea", "pasea-aqui", "globo"] {
+        escucha(&id(b), "click", |_: Event| {
+            con(|a| a.empieza_paseo());
+        });
+    }
+    escucha(&id("maqueta"), "click", |e: PointerEvent| {
+        con(|a| {
+            if a.toca_a_praditos(e.client_x() as f32, e.client_y() as f32) {
+                a.empieza_paseo();
+            }
+        });
+    });
+    escucha(&id("maqueta"), "pointermove", |e: PointerEvent| {
+        if e.pointer_type() == "mouse" {
+            con(|a| a.senala(e.client_x() as f32, e.client_y() as f32));
+        }
+    });
+    escucha(&id("maqueta"), "pointerleave", |_: Event| {
+        con(|a| a.senala(-1e4, -1e4));
     });
     escucha(&id("salir"), "click", |_: Event| {
         con(|a| a.termina_paseo());

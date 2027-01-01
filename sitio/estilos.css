@@ -64,8 +64,27 @@ h2 { font: 400 clamp(33px, 3.3vw, 46px)/1.08 Prados, Georgia, serif; text-wrap: 
 .tramo { min-height: 190vh; min-height: 190svh; padding: 0 var(--borde); display: flex; flex-direction: column; justify-content: center; }
 .tramo > .losa { position: sticky; top: 50vh; translate: 0 -50%; margin: 50vh 0 26vh; }
 .tramo.der > .losa { align-self: flex-end; }
-#contacto { min-height: 150svh; }
-#contacto > .losa { margin-bottom: 0; }
+#comunidad { min-height: 160svh; }
+#comunidad > .losa { margin-bottom: 0; width: min(36rem, 100%); padding-block: 34px 24px; }
+#comunidad h2 { font-size: clamp(30px, 2.7vw, 38px); }
+
+/* ---- formulario de interés */
+#interes { margin-top: 4px; }
+.par { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.campo { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
+.losa #interes .campo { margin-top: 12px; }
+.campo label, #interes legend { font-size: 15px; color: var(--tenue); }
+.campo input, .campo textarea { width: 100%; min-height: 46px; padding: 9px 12px; background: var(--noche2); border: 1px solid #66727d; border-radius: 0; font: inherit; color: inherit; }
+.campo textarea { resize: vertical; line-height: 1.4; }
+.campo input:focus, .campo textarea:focus { border-color: var(--poste); outline: 2px solid var(--poste); outline-offset: 0; }
+#interes fieldset { grid-template-columns: 1fr 1fr 1.15fr; margin: 12px 0 0; padding-left: 1px; }
+#interes fieldset span { min-height: 46px; }
+#interes legend { margin-bottom: 5px; }
+.losa #interes .acepta { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; margin-top: 16px; font-size: 15px; line-height: 1.45; }
+.acepta input { width: 24px; height: 24px; margin: 0; accent-color: var(--madera); cursor: pointer; }
+.acepta label { cursor: pointer; }
+#interes .botones { margin-top: 16px; }
+#interes .nota { margin-top: 12px; }
 .inicio { min-height: 150svh; justify-content: flex-start; padding-top: clamp(84px, 12svh, 150px); }
 #titular { font: 400 clamp(19px, 2.1vw, 32px)/1 Prados, Georgia, serif; letter-spacing: .30em; text-shadow: 0 2px 18px rgb(12 24 40 / .45); }
 #titular .sobre { display: block; padding-left: .2em; }
@@ -80,8 +99,12 @@ h2 { font: 400 clamp(33px, 3.3vw, 46px)/1.08 Prados, Georgia, serif; text-wrap: 
 #pie p + p { margin-top: 8px; }
 
 /* ---- lo que dice Praditos */
-#globo { position: fixed; left: 0; top: 0; z-index: 3; max-width: 15.5rem; padding: 10px 15px; background: var(--rotulo); color: #1a2430; font-size: 16px; line-height: 1.38; border-radius: 16px 16px 16px 3px; opacity: 0; transition: opacity .3s; pointer-events: none; will-change: transform; }
-#globo.habla { opacity: 1; }
+#globo { position: fixed; left: 0; top: 0; z-index: 3; width: max-content; max-width: 15.5rem; padding: 10px 15px; background: var(--rotulo); color: #1a2430; font-size: 16px; line-height: 1.38; border-radius: 16px 16px 16px 3px; opacity: 0; transition: opacity .3s; pointer-events: none; will-change: transform; }
+#globo.habla { opacity: 1; pointer-events: auto; cursor: pointer; }
+#globo small { display: block; margin-top: 5px; font-size: 14px; color: #8a4b2b; }
+#globo .dedo { display: none; }
+@media (pointer: coarse) { #globo .raton { display: none; } #globo .dedo { display: block; } }
+.toca #maqueta { cursor: pointer; }
 
 /* ---- hora y clima */
 #mandos { position: fixed; right: max(20px, env(safe-area-inset-right, 0px)); bottom: max(20px, env(safe-area-inset-bottom, 0px)); z-index: 8; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
@@ -156,7 +179,9 @@ progress::-moz-progress-bar { background: var(--poste); }
   .tramo > .losa { position: sticky; top: auto; bottom: 84px; translate: none; margin: 70svh 0 84px; padding: 36px 24px 26px; }
   .tramo.der > .losa { align-self: flex-start; }
   .tramo { min-height: 175svh; justify-content: flex-end; }
-  #contacto > .losa { margin: 40svh 0 92px; }
+  #comunidad > .losa { position: relative; bottom: auto; margin: 70svh 0 92px; }
+  .par { grid-template-columns: 1fr; gap: 0; }
+  .llenando:not(.paseando) #mandos { display: none; }
   .inicio { padding-top: 92px; }
   .inicio > .losa { bottom: 84px; margin: auto 0 84px; }
   #titular .visual { width: calc(100vw - 2 * var(--borde)); margin-top: .8rem; }
@@ -170,6 +195,8 @@ progress::-moz-progress-bar { background: var(--poste); }
   #hud .losa { top: 14px; padding: 28px 18px 16px; }
   .paseando #aviso { bottom: 184px; }
 }
+/* El formulario es alto: en pantallas bajas corre con la página en vez de quedarse quieto. */
+@media (max-height: 700px) { #comunidad > .losa { position: relative; top: auto; translate: none; margin: 70svh 0 0; } }
 @media (max-height: 560px) and (orientation: landscape) { .losa { padding: 28px 24px 20px; } h2 { font-size: 28px; } .entrada { font-size: 17px; } }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
 .sin-maqueta .tramo { min-height: auto; padding-block: 48px; } 

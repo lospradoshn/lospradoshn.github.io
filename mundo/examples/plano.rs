@@ -8,9 +8,9 @@ fn main() {
         println!(r##"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="#9a9a96" stroke-width="{}"/>"##, v.a.x, v.a.y, v.b.x, v.b.y, v.m * 2.0);
     }
     let poli = |p: &[V2]| p.iter().map(|q| format!("{},{}", q.x, q.y)).collect::<Vec<_>>().join(" ");
-    println!(r##"<polygon points="{}" fill="#c9dca8"/><polygon points="{}" fill="#a9cf7c"/>"##, poli(&CONTORNO), poli(&PARQUE));
-    for (c, r) in PARQUES_CHICOS {
-        println!(r##"<circle cx="{}" cy="{}" r="{r}" fill="#a9cf7c"/>"##, c.x, c.y);
+    println!(r##"<polygon points="{}" fill="#c9dca8" stroke="#333" stroke-width="1"/>"##, poli(&CONTORNO));
+    for q in parques() {
+        println!(r##"<polygon points="{}" fill="#a9cf7c"/>"##, poli(q));
     }
     for i in 0..320 {
         for j in 0..320 {
@@ -23,7 +23,7 @@ fn main() {
         }
     }
     for l in parcelas() {
-        let (f, s) = (l.frente * 9.9, l.frente.perp() * 6.0);
+        let (f, s) = (l.frente * (l.fondo * 0.5), l.frente.perp() * 6.0);
         let c = l.centro;
         println!(
             r##"<polygon points="{}" fill="{}" stroke="#555" stroke-width=".4"/>"##,
@@ -33,6 +33,9 @@ fn main() {
     }
     for p in postes() {
         println!(r##"<circle cx="{}" cy="{}" r="1.4" fill="#d90"/>"##, p.p.x, p.p.y);
+    }
+    for (p, _) in altos() {
+        println!(r##"<circle cx="{}" cy="{}" r="1.2" fill="#c00"/>"##, p.x, p.y);
     }
     for (p, _) in rampas() {
         println!(r##"<circle cx="{}" cy="{}" r="1.3" fill="#06c"/>"##, p.x, p.y);

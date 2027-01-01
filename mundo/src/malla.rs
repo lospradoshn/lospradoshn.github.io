@@ -22,6 +22,14 @@ pub enum Mat {
     Tierra = 13,
     Rotulo = 14,
     Piedra = 15,
+    /// Letreros de las señales: el color de fondo lo da la pieza; las letras van oscuras, o blancas si `luz` es 255.
+    Letrero = 16,
+    /// Alambres que se dibujan aparte, con transparencia.
+    Ciclon = 17,
+    Serpentina = 18,
+    /// Césped sobre piezas levantadas del suelo, como las jardineras.
+    Cesped = 19,
+    Ladrillo = 20,
 }
 
 #[repr(C)]

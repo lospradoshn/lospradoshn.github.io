@@ -673,6 +673,42 @@ fn sin_acento(c: char) -> char {
     }
 }
 
+/// Contornos de una línea de texto, ya aplanados, y su largo. Mayúscula de 101 unidades de alto, hacia arriba.
+/// Se rellenan con la regla de giro distinto de cero, porque algunos trazos se enciman.
+pub fn contornos(texto: &str) -> (Vec<Vec<V2>>, f32) {
+    let mut v = Vec::new();
+    let mut x = 0.0;
+    for c in texto.chars() {
+        let (c, k) = if c.is_lowercase() { (c.to_uppercase().next().unwrap_or(c), VERSALITA) } else { (c, 1.0) };
+        let Some(g) = glifo(c, k) else { continue };
+        for lazo in &g.cont {
+            let n = lazo.len();
+            let mut l: Vec<V2> = Vec::new();
+            let q = |i: usize| v2(lazo[i % n].x + x, lazo[i % n].y);
+            for i in 0..n {
+                if lazo[i].en {
+                    l.push(q(i));
+                    continue;
+                }
+                // Punto de control: curva cuadrática entre los puntos medios o los vecinos que sí están en el trazo.
+                let (ant, sig) = (lazo[(i + n - 1) % n], lazo[(i + 1) % n]);
+                let a = if ant.en { q(i + n - 1) } else { (q(i + n - 1) + q(i)) * 0.5 };
+                let b = if sig.en { q(i + 1) } else { (q(i) + q(i + 1)) * 0.5 };
+                for k in 1..=5 {
+                    let t = k as f32 / 6.0;
+                    l.push(a.lerp(q(i), t).lerp(q(i).lerp(b, t), t));
+                }
+                if !sig.en {
+                    l.push(b);
+                }
+            }
+            v.push(l);
+        }
+        x += g.ancho + ESPACIO;
+    }
+    (v, (x - ESPACIO).max(1.0))
+}
+
 struct Bytes(Vec<u8>);
 impl Bytes {
     fn u16(&mut self, v: u16) -> &mut Self {

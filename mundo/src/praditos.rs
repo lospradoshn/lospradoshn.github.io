@@ -261,13 +261,13 @@ fn dist_eje(p: V3, a: V3, b: V3) -> f32 {
 /// Camino de la cola: (punto, radio).
 const RABO_CURVA: [(V3, f32); 8] = [
     (v3(0.0, 0.200, -0.120), 0.050),
-    (v3(0.0, 0.190, -0.235), 0.092),
-    (v3(0.0, 0.310, -0.335), 0.128),
-    (v3(0.0, 0.500, -0.350), 0.150),
-    (v3(0.0, 0.700, -0.325), 0.158),
-    (v3(0.0, 0.880, -0.345), 0.138),
-    (v3(0.0, 0.965, -0.440), 0.100),
-    (v3(0.0, 0.905, -0.525), 0.048),
+    (v3(0.0, 0.185, -0.245), 0.090),
+    (v3(0.0, 0.295, -0.355), 0.126),
+    (v3(0.0, 0.485, -0.392), 0.148),
+    (v3(0.0, 0.690, -0.392), 0.154),
+    (v3(0.0, 0.875, -0.420), 0.134),
+    (v3(0.0, 0.960, -0.512), 0.098),
+    (v3(0.0, 0.900, -0.596), 0.048),
 ];
 
 fn cola(p: V3) -> F {
@@ -285,7 +285,7 @@ fn cola(p: V3) -> F {
     }
     // Mechones: ondas que siguen la cola.
     let onda = ((p.y * 46.0 + p.z * 30.0).sin() * (p.x * 38.0 + p.y * 9.0).sin()) * 0.0065 * suave(0.1, 0.4, t);
-    let claro = suave(0.62, 1.0, t) * 0.65 + suave(-0.3, -0.42, p.z) * 0.25;
+    let claro = suave(0.62, 1.0, t) * 0.65 + suave(-0.36, -0.48, p.z) * 0.25;
     f(d + onda, PELO).tine(LOMO, suave(0.10, 0.0, p.x.abs()) * 0.45 * (1.0 - claro)).tine(0xe0954f, claro)
 }
 
@@ -371,7 +371,7 @@ pub fn modelo(detalle: f32) -> [Malla; PARTES] {
     };
     let t = esculpe(v3(-0.25, 0.05, -0.22), v3(0.25, 0.66, 0.24), e, k, &torso);
     let c = esculpe(v3(-0.29, 0.62, -0.24) - CUELLO, v3(0.29, 1.13, 0.34) - CUELLO, e * 0.80, k, &hacia(CUELLO, cabeza));
-    let mut r = esculpe(v3(-0.22, 0.05, -0.62) - RABO, v3(0.22, 1.10, 0.0) - RABO, e * 1.15, k, &hacia(RABO, cola));
+    let mut r = esculpe(v3(-0.22, 0.05, -0.70) - RABO, v3(0.22, 1.10, 0.0) - RABO, e * 1.15, k, &hacia(RABO, cola));
     // La cola guarda qué tan lejos está cada punto de la base, para doblarla.
     for v in &mut r.v {
         v.uv[0] = sat(v.p[1] / 0.75);
@@ -395,100 +395,248 @@ pub enum Gesto {
     Duerme,
     Vuela,
 }
+const GESTOS: [Gesto; 7] = [Gesto::Quieto, Gesto::Saluda, Gesto::Corre, Gesto::Salta, Gesto::Sentado, Gesto::Duerme, Gesto::Vuela];
 
-/// Dónde va cada parte. `t` en segundos, `paso` es la fase de la carrera (1 = un ciclo), `fuerza` de 0 a 1.
-pub fn pose(g: Gesto, t: f32, paso: f32, fuerza: f32) -> [M4; PARTES] {
-    let x = v3(1.0, 0.0, 0.0);
-    let z = v3(0.0, 0.0, 1.0);
-    let respira = (t * 2.1).sin();
-    let cuerpo;
-    let (mut cuello_x, mut cuello_y, mut cuello_z) = (0.02 * respira, 0.16 * (t * 0.43).sin() * (t * 0.17).cos(), 0.05 * (t * 0.61).sin());
-    let (mut bd, mut bi) = ((0.12 + 0.03 * respira, 0.22f32), (0.12 + 0.03 * respira, 0.22f32));
-    let (mut pd, mut pi) = (0.0f32, 0.0f32);
-    let mut rabo_x = 0.05 * (t * 1.3).sin();
-    let mut rabo_y = 0.42 + 0.10 * (t * 0.9).sin();
-    let mut cierra = if (t * 0.31).fract() < 0.035 || ((t * 0.31 + 0.045).fract() < 0.03 && (t * 0.11).fract() < 0.4) { 1.0 } else { 0.0 };
-    match g {
-        Gesto::Quieto => {
-            cuerpo = M4::escala(v3(1.0 - 0.006 * respira, 1.0 + 0.010 * respira, 1.0 - 0.006 * respira));
+/// Ángulos de las articulaciones en un instante. Como son solo números, dos posturas se pueden mezclar.
+#[derive(Clone, Copy, Debug)]
+pub struct Postura {
+    /// Cuánto sube el cuerpo, cuánto se inclina al frente y de lado, y cuánto se estira al respirar.
+    sube: f32,
+    frente: f32,
+    lado: f32,
+    respira: f32,
+    /// Cabeza: cabecea, mira a los lados y ladea.
+    cuello: [f32; 3],
+    /// Brazos y piernas: derecho e izquierdo.
+    brazos: [[f32; 2]; 2],
+    piernas: [f32; 2],
+    /// Cola: inclinación (negativa = hacia atrás, lejos de la cabeza), giro y cuánto se dobla la punta (de lado, atrás).
+    cola: [f32; 2],
+    dobla: [f32; 2],
+    ojos: f32,
+}
+
+impl Postura {
+    const CERO: Postura = Postura {
+        sube: 0.0,
+        frente: 0.0,
+        lado: 0.0,
+        respira: 0.0,
+        cuello: [0.0; 3],
+        brazos: [[0.0; 2]; 2],
+        piernas: [0.0; 2],
+        cola: [0.0; 2],
+        dobla: [0.0; 2],
+        ojos: 0.0,
+    };
+
+    /// Suma otra postura con un peso.
+    fn suma(&mut self, o: &Postura, k: f32) {
+        self.sube += o.sube * k;
+        self.frente += o.frente * k;
+        self.lado += o.lado * k;
+        self.respira += o.respira * k;
+        for i in 0..3 {
+            self.cuello[i] += o.cuello[i] * k;
         }
+        for i in 0..2 {
+            for j in 0..2 {
+                self.brazos[i][j] += o.brazos[i][j] * k;
+            }
+            self.piernas[i] += o.piernas[i] * k;
+            self.cola[i] += o.cola[i] * k;
+            self.dobla[i] += o.dobla[i] * k;
+        }
+        self.ojos += o.ojos * k;
+    }
+
+    /// Dónde va cada parte.
+    fn partes(&self) -> [M4; PARTES] {
+        let x = v3(1.0, 0.0, 0.0);
+        let z = v3(0.0, 0.0, 1.0);
+        let r = self.respira;
+        let cuerpo =
+            M4::mueve(v3(0.0, self.sube, 0.0)) * M4::gira(z, self.lado) * M4::gira(x, self.frente) * M4::escala(v3(1.0 - 0.006 * r, 1.0 + 0.010 * r, 1.0 - 0.006 * r));
+        let espejo = |v: V3| v3(-v.x, v.y, v.z);
+        let [cx, cy, cz] = self.cuello;
+        let cabeza = cuerpo * M4::mueve(CUELLO) * M4::gira_y(cy) * M4::gira(x, cx) * M4::gira(z, cz);
+        let brazo = |h: V3, [adelante, lado]: [f32; 2], s: f32| cuerpo * M4::mueve(h) * M4::gira(x, adelante) * M4::gira(z, lado * s);
+        let pierna = |c: V3, a: f32| cuerpo * M4::mueve(c) * M4::gira(x, -a);
+        let abierto = if self.ojos > 0.5 { 0.0 } else { 1.0 };
+        [
+            cuerpo,
+            cabeza,
+            cuerpo * M4::mueve(RABO) * M4::gira_y(self.cola[1]) * M4::gira(x, self.cola[0]),
+            brazo(HOMBRO, self.brazos[0], 1.0),
+            brazo(espejo(HOMBRO), self.brazos[1], -1.0),
+            pierna(CADERA, self.piernas[0]),
+            pierna(espejo(CADERA), self.piernas[1]),
+            cabeza,
+            cabeza * M4::escala(v3(1.0, 1.0, 1.0) * mezcla(1.0, 0.0001, abierto)),
+        ]
+    }
+}
+
+/// La postura de un gesto. `t` en segundos, `paso` es la fase de la carrera (1 = un ciclo), `fuerza` de 0 a 1.
+fn postura(g: Gesto, t: f32, paso: f32, fuerza: f32) -> Postura {
+    let respira = (t * 2.1).sin();
+    let parpadea = (t * 0.31).fract() < 0.035 || ((t * 0.31 + 0.045).fract() < 0.03 && (t * 0.11).fract() < 0.4);
+    let reposo = Postura {
+        respira,
+        cuello: [0.02 * respira, 0.16 * (t * 0.43).sin() * (t * 0.17).cos(), 0.05 * (t * 0.61).sin()],
+        brazos: [[0.12 + 0.03 * respira, 0.22]; 2],
+        cola: [-0.05 - 0.04 * (t * 1.3).sin(), 0.42 + 0.10 * (t * 0.9).sin()],
+        dobla: [0.050 * (t * 1.9).sin() + 0.018 * (t * 3.1).sin(), -0.018 - 0.016 * (t * 1.4).cos()],
+        ojos: if parpadea { 1.0 } else { 0.0 },
+        ..Postura::CERO
+    };
+    match g {
+        Gesto::Quieto => reposo,
         Gesto::Saluda => {
-            let s = (t * 8.5).sin();
-            cuerpo = M4::gira(z, 0.035 * (t * 2.1).sin());
-            bd = (-0.35, 2.45 + 0.30 * s);
-            cuello_z = -0.12 + 0.03 * s;
-            cuello_y = 0.0;
+            let s = (t * 7.2).sin();
+            Postura { lado: 0.035 * (t * 2.1).sin(), brazos: [[-0.35, 2.45 + 0.30 * s], reposo.brazos[1]], cuello: [reposo.cuello[0], 0.0, -0.12 + 0.03 * s], ..reposo }
         }
         Gesto::Corre => {
-            // Galope de ardilla: el cuerpo ondula y las patas van en pares.
+            // Galope de ardilla: ondas suaves, sin topes. El cuerpo va inclinado, la cabeza se mantiene nivelada y
+            // la cola fluye hacia atrás, un poco después que el cuerpo.
             let a = paso * TAU;
-            let s = a.sin();
-            let salto = (a - 0.6).sin().max(0.0);
-            cuerpo = M4::mueve(v3(0.0, 0.075 * salto * fuerza, 0.0)) * M4::gira(x, (0.40 + 0.14 * (a + 0.9).cos()) * fuerza);
-            pd = (0.95 * s + 0.10) * fuerza;
-            pi = (0.95 * (a - 0.7).sin() + 0.10) * fuerza;
-            bd = ((-1.0 * (a + 2.6).sin() - 0.35) * fuerza, 0.12);
-            bi = ((-1.0 * (a + 1.9).sin() - 0.35) * fuerza, 0.12);
-            cuello_x = -0.34 * fuerza;
-            cuello_y = 0.0;
-            rabo_x = (-0.30 + 0.24 * (a - 1.2).sin()) * fuerza;
-            rabo_y = 0.10 * (paso * TAU * 0.5).sin();
+            let onda = (a + 0.9).sin();
+            let salto = 0.5 - 0.5 * (a - 0.5).cos();
+            let frente = (0.27 + 0.065 * onda) * fuerza;
+            Postura {
+                sube: 0.055 * salto * fuerza,
+                frente,
+                lado: 0.018 * (a * 0.5).sin() * fuerza,
+                cuello: [-0.86 * frente + 0.02 * (a + 1.6).sin() * fuerza, 0.0, -0.014 * (a * 0.5).sin() * fuerza],
+                brazos: [[(-0.30 - 0.78 * (a + 2.5).sin()) * fuerza, 0.13], [(-0.30 - 0.78 * (a + 1.9).sin()) * fuerza, 0.13]],
+                piernas: [(0.10 + 0.80 * a.sin()) * fuerza, (0.10 + 0.80 * (a - 0.65).sin()) * fuerza],
+                cola: [-(0.50 + 0.10 * (a - 1.1).sin()) * fuerza, 0.05 * (a * 0.5 - 0.6).sin()],
+                dobla: [0.035 * (a * 0.5 - 1.2).sin() * fuerza, -(0.085 + 0.060 * (a - 2.3).sin()) * fuerza],
+                ..reposo
+            }
         }
-        Gesto::Salta => {
-            cuerpo = M4::gira(x, 0.22 * fuerza);
-            pd = 0.75;
-            pi = 0.45;
-            bd = (-1.6, 0.75);
-            bi = (-1.6, 0.75);
-            rabo_x = 0.35;
-            cuello_x = -0.15;
-        }
-        Gesto::Sentado => {
-            cuerpo = M4::mueve(v3(0.0, -0.105, 0.0));
-            pd = -1.25;
-            pi = -1.25;
-            bd = (-0.70 + 0.03 * respira, -0.12);
-            bi = (-0.70 + 0.03 * respira, -0.12);
-        }
-        Gesto::Duerme => {
-            cuerpo = M4::mueve(v3(0.0, -0.105 + 0.008 * (t * 1.1).sin(), 0.0)) * M4::gira(x, 0.16);
-            pd = -1.25;
-            pi = -1.25;
-            bd = (-0.95, -0.25);
-            bi = (-0.95, -0.25);
-            cuello_x = 0.42 + 0.02 * (t * 1.1).sin();
-            cuello_y = 0.0;
-            cuello_z = 0.22;
-            rabo_x = 0.32;
-            rabo_y = 0.15;
-            cierra = 1.0;
-        }
-        Gesto::Vuela => {
-            // Colgado de una hoja: brazos arriba y patas al viento.
-            cuerpo = M4::gira(x, 0.10 + 0.08 * (t * 1.4).sin()) * M4::gira(z, 0.10 * (t * 0.9).sin());
-            bd = (-0.15, 2.72);
-            bi = (-0.15, 2.72);
-            pd = 0.35 + 0.22 * (t * 1.7).sin();
-            pi = 0.30 + 0.22 * (t * 1.7 + 1.1).sin();
-            rabo_x = 0.45 + 0.12 * (t * 1.9).sin();
-        }
+        Gesto::Salta => Postura {
+            frente: 0.20 * fuerza,
+            cuello: [-0.15, 0.0, 0.0],
+            brazos: [[-1.45, 0.70]; 2],
+            piernas: [0.70, 0.45],
+            cola: [-0.62, 0.0],
+            dobla: [0.0, -0.10],
+            ..reposo
+        },
+        Gesto::Sentado => Postura { sube: -0.105, brazos: [[-0.70 + 0.03 * respira, -0.12]; 2], piernas: [-1.25; 2], ..reposo },
+        Gesto::Duerme => Postura {
+            sube: -0.105 + 0.008 * (t * 1.1).sin(),
+            frente: 0.16,
+            respira: 0.0,
+            cuello: [0.42 + 0.02 * (t * 1.1).sin(), 0.0, 0.22],
+            brazos: [[-0.95, -0.25]; 2],
+            piernas: [-1.25; 2],
+            cola: [-0.20, 0.15],
+            dobla: [0.01 * (t * 1.1).sin(), -0.02],
+            ojos: 1.0,
+            ..reposo
+        },
+        // Colgado de una hoja: brazos arriba y patas al viento.
+        Gesto::Vuela => Postura {
+            frente: 0.10 + 0.08 * (t * 1.4).sin(),
+            lado: 0.10 * (t * 0.9).sin(),
+            brazos: [[-0.15, 2.72]; 2],
+            piernas: [0.35 + 0.22 * (t * 1.7).sin(), 0.30 + 0.22 * (t * 1.7 + 1.1).sin()],
+            cola: [-0.48 - 0.12 * (t * 1.9).sin(), 0.10 * (t * 0.8).sin()],
+            dobla: [0.05 * (t * 1.6).sin(), -0.07 - 0.03 * (t * 2.1).cos()],
+            ..reposo
+        },
     }
-    let espejo = |v: V3| v3(-v.x, v.y, v.z);
-    let cabeza = cuerpo * M4::mueve(CUELLO) * M4::gira_y(cuello_y) * M4::gira(x, cuello_x) * M4::gira(z, cuello_z);
-    let brazo = |h: V3, (adelante, lado): (f32, f32), s: f32| cuerpo * M4::mueve(h) * M4::gira(x, adelante) * M4::gira(z, lado * s);
-    let pierna = |c: V3, a: f32| cuerpo * M4::mueve(c) * M4::gira(x, -a);
-    let abierto = if cierra > 0.5 { 0.0 } else { 1.0 };
-    [
-        cuerpo,
-        cabeza,
-        cuerpo * M4::mueve(RABO) * M4::gira_y(rabo_y) * M4::gira(x, -rabo_x),
-        brazo(HOMBRO, bd, 1.0),
-        brazo(espejo(HOMBRO), bi, -1.0),
-        pierna(CADERA, pd),
-        pierna(espejo(CADERA), pi),
-        cabeza * M4::escala(v3(1.0, 1.0, 1.0)),
-        cabeza * M4::escala(v3(1.0, 1.0, 1.0) * mezcla(1.0, 0.0001, abierto)),
-    ]
+}
+
+/// Las partes de un gesto puro, sin transición.
+pub fn pose(g: Gesto, t: f32, paso: f32, fuerza: f32) -> [M4; PARTES] {
+    postura(g, t, paso, fuerza).partes()
+}
+
+/// Un resorte amortiguado: persigue su meta con un poco de atraso y de inercia.
+#[derive(Clone, Copy, Debug, Default)]
+struct Resorte {
+    x: f32,
+    v: f32,
+}
+impl Resorte {
+    fn cuadro(&mut self, meta: f32, dureza: f32, freno: f32, dt: f32) -> f32 {
+        // En pasos cortos, para que no se dispare si un cuadro tarda.
+        let n = (dt / 0.008).ceil().max(1.0);
+        let h = dt / n;
+        for _ in 0..n as usize {
+            self.v += ((meta - self.x) * dureza - self.v * freno) * h;
+            self.x += self.v * h;
+        }
+        self.x
+    }
+}
+
+/// Lleva a Praditos de un gesto a otro sin brincos: cada gesto tiene un peso que sube o baja poco a poco, y la cola
+/// sigue al cuerpo con resortes.
+#[derive(Clone, Debug)]
+pub struct Animacion {
+    pesos: [Resorte; 7],
+    cola: [Resorte; 4],
+    /// Inclinación de lado en las curvas.
+    curva: Resorte,
+    giro: f32,
+    nueva: bool,
+}
+
+impl Default for Animacion {
+    fn default() -> Self {
+        Animacion { pesos: [Resorte::default(); 7], cola: [Resorte::default(); 4], curva: Resorte::default(), giro: 0.0, nueva: true }
+    }
+}
+
+/// Hasta dónde puede inclinarse la cola hacia la cabeza sin tocarla.
+const TOPE_COLA: f32 = 0.0;
+
+impl Animacion {
+    /// Dónde va cada parte y cuánto se dobla la cola. `giro` es el rumbo del cuerpo: al doblar se inclina y la cola se abre.
+    pub fn cuadro(&mut self, g: Gesto, t: f32, dt: f32, paso: f32, fuerza: f32, giro: f32) -> ([M4; PARTES], [f32; 2]) {
+        let dt = dt.clamp(0.0, 0.1);
+        // Los pesos arrancan y terminan suave. Saltar pide un cambio más rápido que sentarse.
+        let w = if g == Gesto::Salta { 17.0 } else { 12.0 };
+        let mut total = 0.0;
+        for (p, o) in self.pesos.iter_mut().zip(GESTOS) {
+            let meta = if o == g { 1.0 } else { 0.0 };
+            if self.nueva {
+                *p = Resorte { x: meta, v: 0.0 };
+            }
+            total += p.cuadro(meta, w * w, 2.0 * w, dt).max(0.0);
+        }
+        let mut q = Postura::CERO;
+        for (p, o) in self.pesos.iter().zip(GESTOS) {
+            if p.x > 1e-3 {
+                q.suma(&postura(o, t, paso, fuerza), p.x / total);
+            }
+        }
+        // Qué tan rápido está doblando.
+        let mut d = (giro - self.giro).rem_euclid(TAU);
+        if d > PI {
+            d -= TAU;
+        }
+        let vira = if self.nueva || dt < 1e-4 { 0.0 } else { (d / dt).clamp(-7.0, 7.0) };
+        self.giro = giro;
+        let metas = [q.cola[0], q.cola[1] - vira * 0.075, q.dobla[0] - vira * 0.018, q.dobla[1]];
+        if self.nueva {
+            for (r, m) in self.cola.iter_mut().zip(metas) {
+                *r = Resorte { x: m, v: 0.0 };
+            }
+            self.nueva = false;
+        }
+        let corre = self.pesos[2].x;
+        q.cola[0] = self.cola[0].cuadro(metas[0], 150.0, 19.0, dt).clamp(-1.05, TOPE_COLA);
+        q.cola[1] = self.cola[1].cuadro(metas[1], 90.0, 13.0, dt).clamp(-0.75, 0.75);
+        q.dobla[0] = self.cola[2].cuadro(metas[2], 110.0, 13.0, dt).clamp(-0.16, 0.16);
+        q.dobla[1] = self.cola[3].cuadro(metas[3], 150.0, 17.0, dt).clamp(-0.22, 0.0);
+        q.lado += self.curva.cuadro(-vira * 0.045 * corre, 70.0, 15.0, dt).clamp(-0.2, 0.2);
+        (q.partes(), q.dobla)
+    }
 }
 
 #[cfg(test)]
@@ -542,6 +690,78 @@ mod pruebas {
                     }
                 }
             }
+        }
+    }
+
+    /// Cuánto entra un punto en la cabeza, la gorra o el cuello: negativo si no los toca.
+    fn dentro_de_la_cabeza(p: V3) -> f32 {
+        // `p` viene en el marco de la cabeza, con el cuello en el origen.
+        -cabeza(p + CUELLO).d
+    }
+
+    /// La cola no atraviesa la cabeza en ningún gesto, ni al pasar de uno a otro, ni al doblar corriendo.
+    #[test]
+    fn la_cola_no_toca_la_cabeza() {
+        let m = modelo(0.45);
+        let cola: Vec<(V3, f32)> = m[COLA].v.iter().step_by(3).map(|v| (v3(v.p[0], v.p[1], v.p[2]), v.uv[0])).collect();
+        let mut a = Animacion::default();
+        let (mut peor, mut donde) = (-9.0f32, String::new());
+        let mut az = Azar::new(4);
+        let (mut g, mut giro, mut vira, mut paso) = (Gesto::Quieto, 0.0f32, 0.0f32, 0.0f32);
+        for i in 0..1500 {
+            let t = i as f32 / 60.0;
+            if i % 75 == 0 {
+                g = GESTOS[(i / 75) % 7];
+                if i > 600 {
+                    g = az.de(&[Gesto::Corre, Gesto::Corre, Gesto::Salta, Gesto::Quieto]);
+                }
+                vira = az.en(-4.0, 4.0);
+            }
+            giro += vira / 60.0;
+            paso += 6.4 / 2.7 / 60.0;
+            let (q, d) = a.cuadro(g, t, 1.0 / 60.0, paso, 1.0, giro);
+            if i % 3 != 0 {
+                continue;
+            }
+            let inv = q[CABEZA].inversa();
+            for (p, s) in &cola {
+                // El mismo doblez que hace el sombreador.
+                let p = *p + v3(d[0], 0.0, d[1]) * (s * s);
+                let e = dentro_de_la_cabeza(inv.punto(q[COLA].punto(p)));
+                if e > peor {
+                    peor = e;
+                    donde = format!("{g:?} en t = {t:.2}");
+                }
+            }
+        }
+        println!("la cola pasa a {:.3} m de la cabeza, {donde}", -peor);
+        assert!(peor < -0.02, "la cola entra {peor:.3} m en la cabeza: {donde}");
+        // Y la prueba sí lo notaría: inclinada hacia adelante, como estaba antes, la atraviesa.
+        let q = Postura { frente: 0.4, cuello: [-0.34, 0.0, 0.0], cola: [0.5, 0.0], ..Postura::CERO }.partes();
+        let inv = q[CABEZA].inversa();
+        assert!(cola.iter().any(|(p, _)| dentro_de_la_cabeza(inv.punto(q[COLA].punto(*p))) > 0.05));
+    }
+
+    /// De un cuadro al siguiente nada brinca, ni al cambiar de gesto.
+    #[test]
+    fn el_movimiento_es_continuo() {
+        let mut a = Animacion::default();
+        let puntas = [(CABEZA, v3(0.0, 0.4, 0.1)), (COLA, v3(0.0, 0.7, -0.4)), (BRAZO_D, v3(0.03, -0.25, 0.04)), (PIERNA_I, v3(0.0, -0.17, 0.12))];
+        let mut antes: Option<Vec<V3>> = None;
+        let (mut g, mut paso) = (Gesto::Quieto, 0.0);
+        for i in 0..1400 {
+            if i % 50 == 0 {
+                g = GESTOS[(i / 50 * 3) % 7];
+            }
+            paso += if g == Gesto::Corre { 6.4 / 2.7 / 60.0 } else { 0.0 };
+            let (q, _) = a.cuadro(g, i as f32 / 60.0, 1.0 / 60.0, paso, 1.0, 0.0);
+            let p: Vec<V3> = puntas.iter().map(|(k, p)| q[*k].punto(*p)).collect();
+            if let Some(v) = &antes {
+                for (x, y) in p.iter().zip(v) {
+                    assert!((*x - *y).len() < 0.075, "brinca {:.3} m en un cuadro ({g:?}, cuadro {i})", (*x - *y).len());
+                }
+            }
+            antes = Some(p);
         }
     }
 }

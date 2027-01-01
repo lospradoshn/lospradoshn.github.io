@@ -46,7 +46,9 @@ void main() {
   float n1 = ru(p * .013).b, n2 = ru(p * .061 + .3).b, n3 = ru(p * .37).g, n4 = ru(p * 1.9).r;
 
   // Césped adentro, campo afuera.
-  float adentro = smoothstep(3.5, -2.5, B.b + (n2 - .5) * 6.);
+  // El muro corta derecho; afuera de la entrada, el césped se pierde poco a poco.
+  float suelta = smoothstep(171., 178., p.y) * step(abs(p.x - 8.), 42.);
+  float adentro = smoothstep(.14 + 2. * suelta, -.14 - 2. * suelta, B.b + (n2 - .5) * 6. * suelta);
   vec3 verde = cesped(p, 0.);
   vec3 c = verde;
   if (adentro < 1.) c = mix(campo(p, px), verde, adentro);
@@ -57,11 +59,17 @@ void main() {
   float alto = hierba * .035 * cerca;
   float rug = .95, pav = 0.;
 
-  // Hojarasca bajo el árbol grande y tierra pelada junto a los troncos.
+  // Grava y hojarasca bajo el árbol grande, y el remate de grava al final de la calle norte.
   float da = length(p - uArbol.xy);
-  float hojas = smoothstep(uArbol.z, uArbol.z * .35, da + (n3 - .5) * 7.) * adentro;
-  vec3 tierra = mix(vec3(.150, .108, .068), vec3(.215, .150, .085), n3) * (.7 + .5 * n4);
-  c = mix(c, tierra, hojas * .82);
+  float hojas = smoothstep(uArbol.z, uArbol.z * .45, da + (n3 - .5) * 6.) * adentro;
+  hojas = max(hojas, smoothstep(5.2, 3.4, length(p - vec2(136.8, -121.0)) + (n3 - .5) * 2.5));
+  if (hojas > .003) {
+    float pd = ru(p * 2.9).r * .5 + ru(p * 6.7 + .3).g * .5;
+    vec3 grava = mix(vec3(.150, .122, .092), vec3(.315, .280, .232), smoothstep(.25, .75, pd));
+    grava = mix(grava, vec3(.235, .150, .085), smoothstep(.62, .80, ru(p * .9 + .6).g) * .45);
+    c = mix(c, grava * (.82 + .3 * n3), hojas * .88);
+    alto = mix(alto, pd * .020 * cerca, hojas);
+  }
 
   // Vías de afuera.
   if (B.r < 3.) {

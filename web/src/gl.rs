@@ -11,7 +11,7 @@ use web_sys::{
 pub type Gl = WebGl2RenderingContext;
 
 /// Unidad fija de cada textura: se asigna una vez por programa y no se vuelve a tocar.
-pub const UNIDADES: [(&str, i32); 11] = [
+pub const UNIDADES: [(&str, i32); 12] = [
     ("uRuido", 0),
     ("uMapaA", 1),
     ("uMapaB", 2),
@@ -23,10 +23,11 @@ pub const UNIDADES: [(&str, i32); 11] = [
     ("uBrillo", 8),
     ("uAlturas", 9),
     ("uOtra", 10),
+    ("uLetreros", 11),
 ];
 
 pub fn bytes<T: Copy>(v: &[T]) -> &[u8] {
-    // Solo se usa con estructuras `repr(C)` sin relleno (Vert, Hoja, f32).
+    // Solo se usa con estructuras `repr(C)` sin relleno (Vert, Hoja, Hilo, f32).
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
 }
 
@@ -77,9 +78,11 @@ impl Programa {
                 gl.uniform1i(Some(&l), u);
             }
         }
-        let b = gl.get_uniform_block_index(&self.p, "Cuadro");
-        if b != Gl::INVALID_INDEX {
-            gl.uniform_block_binding(&self.p, b, 0);
+        for (i, n) in ["Cuadro", "Plano"].into_iter().enumerate() {
+            let b = gl.get_uniform_block_index(&self.p, n);
+            if b != Gl::INVALID_INDEX {
+                gl.uniform_block_binding(&self.p, b, i as u32);
+            }
         }
         Ok(())
     }
@@ -99,22 +102,8 @@ impl Programa {
     pub fn v2(&self, gl: &Gl, n: &'static str, v: [f32; 2]) {
         gl.uniform2f(self.lugar(gl, n).as_ref(), v[0], v[1]);
     }
-    pub fn v3(&self, gl: &Gl, n: &'static str, v: [f32; 3]) {
-        gl.uniform3f(self.lugar(gl, n).as_ref(), v[0], v[1], v[2]);
-    }
     pub fn f(&self, gl: &Gl, n: &'static str, v: f32) {
         gl.uniform1f(self.lugar(gl, n).as_ref(), v);
-    }
-    pub fn i(&self, gl: &Gl, n: &'static str, v: i32) {
-        gl.uniform1i(self.lugar(gl, n).as_ref(), v);
-    }
-    pub fn varios(&self, gl: &Gl, n: &'static str, v: &[f32], de: usize) {
-        let l = self.lugar(gl, n);
-        match de {
-            1 => gl.uniform1fv_with_f32_array(l.as_ref(), v),
-            2 => gl.uniform2fv_with_f32_array(l.as_ref(), v),
-            _ => gl.uniform4fv_with_f32_array(l.as_ref(), v),
-        }
     }
 }
 
@@ -241,16 +230,42 @@ impl Dibujo {
     }
 }
 
-/// Bloque de datos del cuadro.
+/// Líneas delgadas: cada una es una copia de un cuadro que arma el sombreador.
+pub struct Hilos {
+    vao: WebGlVertexArrayObject,
+    n: i32,
+}
+
+impl Hilos {
+    pub fn new(gl: &Gl, h: &[mundo::lindero::Hilo]) -> Hilos {
+        let vao = gl.create_vertex_array().unwrap_throw();
+        gl.bind_vertex_array(Some(&vao));
+        bufer(gl, Gl::ARRAY_BUFFER, h, Gl::STATIC_DRAW);
+        for i in 0..2 {
+            gl.enable_vertex_attrib_array(i);
+            gl.vertex_attrib_pointer_with_i32(i, 4, Gl::FLOAT, false, 32, i as i32 * 16);
+            gl.vertex_attrib_divisor(i, 1);
+        }
+        gl.bind_vertex_array(None);
+        Hilos { vao, n: h.len() as i32 }
+    }
+    pub fn pinta(&self, gl: &Gl) {
+        gl.bind_vertex_array(Some(&self.vao));
+        gl.draw_arrays_instanced(Gl::TRIANGLE_STRIP, 0, 4, self.n);
+    }
+}
+
+/// Bloque de datos que comparten los sombreadores.
 pub struct Bloque {
     b: WebGlBuffer,
 }
 impl Bloque {
-    pub fn new(gl: &Gl, floats: usize) -> Bloque {
+    /// `punto` es el enlace: 0 para lo del cuadro, 1 para el plano.
+    pub fn new(gl: &Gl, floats: usize, punto: u32) -> Bloque {
         let b = gl.create_buffer().unwrap_throw();
         gl.bind_buffer(Gl::UNIFORM_BUFFER, Some(&b));
         gl.buffer_data_with_i32(Gl::UNIFORM_BUFFER, floats as i32 * 4, Gl::DYNAMIC_DRAW);
-        gl.bind_buffer_base(Gl::UNIFORM_BUFFER, 0, Some(&b));
+        gl.bind_buffer_base(Gl::UNIFORM_BUFFER, punto, Some(&b));
         Bloque { b }
     }
     pub fn pon(&self, gl: &Gl, v: &[f32]) {

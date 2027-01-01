@@ -46,6 +46,8 @@ impl Malla {
 struct Obra<'a> {
     m: &'a mut Malla,
     az: Azar,
+    /// Borde de la entrada de vehículos, ya en la calle.
+    calle: f32,
 }
 
 impl Obra<'_> {
@@ -127,7 +129,7 @@ impl Obra<'_> {
 
     /// Entrada de concreto hasta la calle, con sus dos franjas de rodadura o losa completa.
     fn entrada(&mut self, x0: f32, x1: f32, z0: f32) {
-        let z1 = 9.9 + ACERA - 0.12;
+        let z1 = self.calle;
         let y = 0.035;
         if self.az.si(0.35) {
             let w = 0.75;
@@ -157,10 +159,12 @@ pub fn casa(m: &mut Malla, p: &Parcela, b: &mut Barrio) {
     let z = p.frente.y(0.0);
     let x = V3::ARRIBA.cross(z);
     let suelo = altura(p.centro);
-    m.m = M4::ejes(x, V3::ARRIBA, z, p.centro.y(suelo));
+    // En las parcelas cortas la casa se encoge hacia la calle.
+    let k = p.corto();
+    m.m = M4::ejes(x, V3::ARRIBA, z * k, p.marco().y(suelo));
     m.orden = (1.0 + p.orden * 254.0) as u8;
     let mundo = m.m;
-    let mut o = Obra { m, az: Azar::new(p.semilla) };
+    let mut o = Obra { m, az: Azar::new(p.semilla), calle: FONDO * 0.5 + (ACERA - 0.12) / k };
 
     let s = if o.az.si(0.5) { 1.0f32 } else { -1.0 };
     let estilo = o.az.f();
@@ -464,11 +468,16 @@ pub fn casa(m: &mut Malla, p: &Parcela, b: &mut Barrio) {
     }
 }
 
+/// En las parcelas con un árbol grande, y en las dos pegadas al pórtico, no se construye.
+pub fn habitable(p: &Parcela) -> bool {
+    ARBOLES.iter().all(|(c, _)| (*c - p.centro).len() > 9.0) && (p.centro - PORTICO).len() > 24.0
+}
+
 /// Todo el barrio: casas por zonas de 90 m, ordenadas para que las que aparecen primero queden primero.
 pub fn barrio() -> Barrio {
     let mut b = Barrio::default();
     let mut lotes = parcelas();
-    lotes.retain(|p| ARBOLES.iter().all(|(c, _)| (*c - p.centro).len() > 9.0));
+    lotes.retain(habitable);
     lotes.sort_by(|a, c| a.orden.total_cmp(&c.orden));
     let mut zonas: std::collections::BTreeMap<(i32, i32), Malla> = Default::default();
     for p in &lotes {
@@ -498,11 +507,13 @@ mod pruebas {
     }
 
     #[test]
-    fn ninguna_casa_invade_la_calle() {
+    fn ninguna_casa_invade_la_calle_ni_el_muro() {
         for m in barrio().zonas {
             for v in m.v {
+                let p = v2(v.p[0], v.p[2]);
                 if v.p[1] > 0.5 {
-                    assert!(dist_calle(v2(v.p[0], v.p[2])) > 1.0, "{:?}", v.p);
+                    assert!(dist_calle(p) > 1.0, "{:?}", v.p);
+                    assert!(dist_poli(p, &CONTORNO) < -0.2, "una casa toca el muro: {:?}", v.p);
                 }
             }
         }

@@ -25,12 +25,13 @@ En la PC de la administración, `.\ver.ps1` hace lo mismo con el toolchain corre
 
 - **Recorrido:** al bajar por la página, la cámara vuela de una sección a la siguiente.
 - **Hora y clima reales:** el sol y la luna se calculan para El Progreso; el clima es de Open-Meteo. En «Hora y clima» se pueden cambiar.
-- **Paseo con Praditos:** se maneja a la ardilla con teclado o con el dedo y se buscan siete semillas.
+- **Paseo con Praditos:** se maneja a la ardilla con teclado o con el dedo y se buscan siete semillas repartidas en los parques. Empieza al darle clic a Praditos en cualquier parte del recorrido; si va volando, primero baja en su hoja.
 - **Lluvia de peces**, por la tradición de Yoro. Sale con el clima «Lluvia» o al completar el paseo.
 - **Postal:** toma una foto de la vista, la enmarca y la guarda o comparte.
+- **Formulario para quien quiere vivir aquí:** prepara un correo con los datos en el programa de la persona. El sitio no recibe ni guarda nada.
 - Funciona sin 3D: si el equipo no puede, queda la portada fija con todos los textos.
 
-Para enseñar una vista exacta sirve la dirección: `/?hora=18.1&clima=1&toma=4`. Clima: 1 claro, 2 nubes, 3 lluvia. Tomas: de 0 (portada) a 6 (contacto).
+Para enseñar una vista exacta sirve la dirección: `/?hora=18.1&clima=1&toma=4`. Clima: 1 claro, 2 nubes, 3 lluvia. Tomas: de 0 (portada) a 7 (comunidad).
 
 ## Dónde está cada cosa
 
@@ -39,8 +40,13 @@ Para enseñar una vista exacta sirve la dirección: `/?hora=18.1&clima=1&toma=4`
 | Textos, enlaces y correo | `taller/src/pagina.rs` |
 | Colores y diseño | `sitio/estilos.css` |
 | Lo que dice Praditos y las tomas de cámara | `mundo/src/tomas.rs` |
-| Calles, parque y árboles grandes | `mundo/src/trazado.rs` |
-| Casas, kiosco, juegos, pórtico | `mundo/src/casas.rs`, `mundo/src/parque.rs` |
+| Calles, muro, parques, lotes y árboles grandes | `mundo/src/trazado.rs` |
+| Kioscos, juegos, bancas y lo que hay en cada parque | `mundo/src/parque.rs` |
+| Pórtico, caseta, portones, trancas y jardineras | `mundo/src/portico.rs` |
+| Muro con su cerca, muritos, malla, cadenas y cables | `mundo/src/lindero.rs` |
+| Letreros (visitas, alto, 20 km/h) | `mundo/src/letreros.rs` |
+| Casas | `mundo/src/casas.rs` |
+| Por dónde van los vehículos y el paseo | `mundo/src/vida.rs` |
 | Praditos | `mundo/src/praditos.rs` |
 | Luz según la hora y el clima | `mundo/src/cielo.rs` |
 | Letra de los títulos y logotipo | `mundo/src/letra.rs`, `mundo/src/rotulo.rs` |
@@ -48,7 +54,9 @@ Para enseñar una vista exacta sirve la dirección: `/?hora=18.1&clima=1&toma=4`
 
 ## Privacidad
 
-La maqueta sigue el trazado que ya muestran los mapas públicos. **Las casas, los vehículos y los jardines son inventados.** No van números de lote, nombres, teléfonos, cuentas, muros, cámaras ni nada de seguridad.
+Las calles, el muro y los parques siguen lo que ya muestran los mapas públicos, con un par de metros de error. Las áreas comunes se modelaron como son. **Las casas, los vehículos y los jardines son inventados.** No van números de lote, letras de bloque, nombres, teléfonos, cuentas, cámaras ni horarios de vigilancia.
+
+El muro se dibuja parejo en todo el contorno. La maqueta es para conocer el lugar, no un plano de seguridad.
 
 Una prueba (`guardia_de_privacidad`) revisa los textos de la página y detiene la construcción si aparece alguno de esos datos. Si falla, se corrige el texto; no se afloja la prueba.
 
@@ -60,7 +68,7 @@ El sitio no usa cookies ni guarda datos de quien lo visita.
 cargo test
 ```
 
-Revisan, entre otras cosas, que ninguna casa invada la calle, que el sol salga a la hora correcta, que la cámara no atraviese nada y que los vehículos no pasen de 20 km/h.
+Revisan, entre otras cosas, que ninguna casa invada la calle ni toque el muro, que haya lotes contra el muro por los cuatro lados, que los vehículos pasen por su carril (y no por la caseta) a menos de 20 km/h y con la tranca arriba, que la cola de Praditos no le atraviese la cabeza y que el sol salga a la hora correcta.
 
 ## Publicar
 

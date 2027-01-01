@@ -6,8 +6,8 @@ use mundo::casas::{self, Copia};
 use mundo::cielo::{Ambiente, Clima};
 use mundo::malla::*;
 use mundo::mates::*;
-use mundo::praditos::{self, Gesto};
-use mundo::{paisaje, parque, relieve, rotulo, texturas, trazado, vida};
+use mundo::praditos::{self, Animacion, Gesto};
+use mundo::{letreros, lindero, paisaje, parque, portico, relieve, rotulo, texturas, trazado, vida};
 use wasm_bindgen::prelude::*;
 use web_sys::{WebGlBuffer, WebGlFramebuffer, WebGlTexture};
 
@@ -77,7 +77,7 @@ macro_rules! programas {
         impl Programas { fn todos(&self) -> Vec<&Programa> { vec![$(&self.$n),+] } }
     };
 }
-programas!(objeto, objeto_s, suelo, hoja, hoja_s, pasto, cielo, monte, titulo, gota, luciernaga, mapa, alturas, alturas_h, baja, sube, rayos, fin);
+programas!(objeto, objeto_s, suelo, hoja, hoja_s, pasto, cielo, monte, titulo, hilo, tela, gota, luciernaga, mapa, alturas, alturas_h, baja, sube, rayos, fin);
 
 struct Sombra {
     tex: WebGlTexture,
@@ -118,7 +118,7 @@ struct Pasada {
 /// Un paso del armado: lo que se le dice a la persona y lo que se hace.
 pub type Paso = (&'static str, fn(&mut Escena));
 
-pub const PASOS: [Paso; 10] = [
+pub const PASOS: [Paso; 11] = [
     ("Mezclando colores", Escena::paso_texturas),
     ("Trazando las calles", Escena::paso_suelo),
     ("Levantando la montaña", Escena::paso_montes),
@@ -126,7 +126,8 @@ pub const PASOS: [Paso; 10] = [
     ("Sembrando árboles", Escena::paso_arboles),
     ("Plantando jardines", Escena::paso_jardines),
     ("Construyendo casas", Escena::paso_casas),
-    ("Armando el parque", Escena::paso_parque),
+    ("Armando los parques", Escena::paso_parque),
+    ("Levantando el muro", Escena::paso_muro),
     ("Despertando a Praditos", Escena::paso_praditos),
     ("Encendiendo las luces", Escena::paso_mapa),
 ];
@@ -142,10 +143,19 @@ pub struct Escena {
     suelo: Option<Dibujo>,
     montes: Option<Dibujo>,
     plumas: Option<Dibujo>,
+    /// Lo que se dibuja con transparencia: cables y alambres.
+    hilos: Option<Hilos>,
+    telas: Option<Dibujo>,
+    /// Hilos de los parques que esperan a que se junten con los del muro.
+    sueltos: Vec<lindero::Hilo>,
+    velos: Malla,
     autos: Vec<Dibujo>,
     peces: Option<Dibujo>,
     aves: Option<Dibujo>,
     praditos: Vec<Dibujo>,
+    anima: Animacion,
+    /// Cuánto se dobla la cola en este cuadro.
+    cola: [f32; 2],
     hoja_vuelo: Option<Dibujo>,
     semilla: Option<Dibujo>,
     muestras: Option<Muestras>,
@@ -166,11 +176,12 @@ pub struct Escena {
     pub actor: Option<Actor>,
     /// Vehículos en marcha: lugar, rumbo y color por tipo.
     pub en_marcha: [Vec<Copia16>; 3],
-    pub pluma: f32,
+    /// Qué tan levantada está cada tranca: salida y entrada.
+    pub pluma: [f32; 2],
     pub cardumen: Vec<Copia16>,
     pub bandada: Vec<Copia16>,
     pub semillas: Vec<Copia16>,
-    /// Para medir: 1 sombras, 2 hojas en sombra, 4 objetos, 8 suelo, 16 césped, 32 hojas, 64 cielo, 256 montes.
+    /// Para medir: 1 sombras, 2 hojas en sombra, 4 objetos, 8 suelo, 16 césped, 32 hojas, 64 cielo, 128 cables, 256 montes.
     pub omite: u32,
 }
 
@@ -293,6 +304,8 @@ impl Escena {
             cielo: Programa::new(&gl, "cielo", &[c, glsl!("cielo.vert")], &[c, glsl!("cielo.frag")]),
             monte: Programa::new(&gl, "monte", &[c, glsl!("monte.vert")], &[c, l, glsl!("monte.frag")]),
             titulo: Programa::new(&gl, "titulo", &[c, glsl!("titulo.vert")], &[c, glsl!("titulo.frag")]),
+            hilo: Programa::new(&gl, "hilo", &[c, glsl!("hilo.vert")], &[c, glsl!("hilo.frag")]),
+            tela: Programa::new(&gl, "tela", &vo, &[c, glsl!("tela.frag")]),
             gota: Programa::new(&gl, "gota", &[c, glsl!("gota.vert")], &[c, glsl!("gota.frag")]),
             luciernaga: Programa::new(&gl, "luciernaga", &[c, glsl!("luciernaga.vert")], &[c, glsl!("luciernaga.frag")]),
             mapa: Programa::new(&gl, "mapa", &vq, &[c, glsl!("mapa.frag")]),
@@ -304,7 +317,7 @@ impl Escena {
             fin: Programa::new(&gl, "fin", &vq, &[c, glsl!("final.frag")]),
         };
         let sombra = Escena::crea_sombra(&gl, calidad.sombra);
-        let bloque = Bloque::new(&gl, 132);
+        let bloque = Bloque::new(&gl, 132, 0);
         let vacio = gl.create_vertex_array().unwrap_throw();
         gl.enable(Gl::DEPTH_TEST);
         gl.depth_func(Gl::LEQUAL);
@@ -319,10 +332,16 @@ impl Escena {
             suelo: None,
             montes: None,
             plumas: None,
+            hilos: None,
+            telas: None,
+            sueltos: Vec::new(),
+            velos: Malla::new(),
             autos: Vec::new(),
             peces: None,
             aves: None,
             praditos: Vec::new(),
+            anima: Animacion::default(),
+            cola: [0.0; 2],
             hoja_vuelo: None,
             semilla: None,
             muestras: None,
@@ -342,7 +361,7 @@ impl Escena {
             barrio: None,
             actor: None,
             en_marcha: Default::default(),
-            pluma: 0.0,
+            pluma: [0.0; 2],
             cardumen: Vec::new(),
             bandada: Vec::new(),
             semillas: Vec::new(),
@@ -388,6 +407,8 @@ impl Escena {
         self.texturas.push(textura_8(gl, 4, n, n, Gl::RGBA, Gl::RGBA, &texturas::hojas(n as usize), Gl::CLAMP_TO_EDGE, 1.0));
         let (w, h) = (2048, 432);
         self.texturas.push(textura_8(gl, 5, w, h, Gl::R8, Gl::RED, &rotulo::textura(w as usize, h as usize), Gl::CLAMP_TO_EDGE, self.anis));
+        let (w, h) = (letreros::ANCHO as i32, letreros::ALTO as i32);
+        self.texturas.push(textura_8(gl, 11, w, h, Gl::R8, Gl::RED, &letreros::textura(), Gl::CLAMP_TO_EDGE, self.anis));
     }
 
     fn paso_suelo(&mut self) {
@@ -486,7 +507,9 @@ impl Escena {
         mata(5, 56, 1, 0.27, &base, [0.078, 0.124, 0.036]);
         mata(8, 30, 2, 0.20, &flores, [0.60, 0.60, 0.60]);
         let (t, h) = arboles::palmera(4);
-        let c = copias(&barrio.palmeras);
+        let mut palmas = portico::palmeras();
+        palmas.extend(&barrio.palmeras);
+        let c = copias(&palmas);
         self.objetos.push(sube_malla(&self.gl, &t, &c));
         self.objetos.push(sube_malla(&self.gl, &h, &c));
         self.barrio = Some(barrio);
@@ -509,8 +532,10 @@ impl Escena {
 
     fn paso_parque(&mut self) {
         let gl = &self.gl;
-        for m in [parque::parque(), parque::portico(), parque::jardineras_avenida()] {
-            self.objetos.push(sube_malla(gl, &m, &[]));
+        for o in parque::areas().into_iter().chain([portico::portico(), portico::jardineras()]) {
+            self.objetos.push(sube_malla(gl, &o.m, &[]));
+            self.sueltos.extend(o.hilos);
+            self.velos.junta(&o.telas);
         }
         let mira = |d: V2| d.x.atan2(d.y);
         let c: Vec<Copia16> = trazado::postes().iter().map(|p| copia(&M4::coloca(p.p.y(0.0), mira(p.hacia), 1.0), [1.0; 3], 0.0)).collect();
@@ -519,12 +544,31 @@ impl Escena {
         self.objetos.push(sube_malla(gl, &parque::farol(), &c));
         let c: Vec<Copia16> = trazado::rampas().iter().map(|(p, u)| copia(&M4::coloca(p.y(0.0), mira(*u), 1.0), [1.0; 3], 0.0)).collect();
         self.objetos.push(sube_malla(gl, &parque::rampa(), &c));
-        let (base, brazo) = parque::pluma();
-        let c: Vec<Copia16> = parque::PLUMAS.iter().map(|(p, g)| copia(&M4::coloca(*p, *g, 1.0), [1.0; 3], 0.0)).collect();
+        let c: Vec<Copia16> = trazado::altos().iter().map(|(p, d)| copia(&M4::coloca(p.y(0.0), mira(*d), 1.0), [1.0; 3], 0.0)).collect();
+        self.objetos.push(sube_malla(gl, &parque::alto(), &c));
+        let c: Vec<Copia16> = parque::veintes().iter().map(|(p, g)| copia(&M4::coloca(p.y(0.0), *g, 1.0), [1.0; 3], 0.0)).collect();
+        self.objetos.push(sube_malla(gl, &parque::veinte(), &c));
+        let (base, brazo) = portico::pluma();
+        let c: Vec<Copia16> = portico::plumas().iter().map(|(p, g)| copia(&M4::coloca(*p, *g, 1.0), [1.0; 3], 0.0)).collect();
         self.objetos.push(sube_malla(gl, &base, &c));
         self.plumas = Some(sube_malla(gl, &brazo, &c));
         self.peces = Some(sube_malla(gl, &parque::pez(), &[copia(&M4::ID, [1.0; 3], 0.0); 160]));
         self.aves = Some(sube_malla(gl, &parque::ave(), &[copia(&M4::ID, [1.0; 3], 0.0); 24]));
+    }
+
+    /// El muro perimetral con su cerca, y los cables de la calle.
+    fn paso_muro(&mut self) {
+        let gl = &self.gl;
+        let mut hilos = std::mem::take(&mut self.sueltos);
+        let mut velos = std::mem::take(&mut self.velos);
+        for o in lindero::muro() {
+            self.objetos.push(sube_malla(gl, &o.m, &[]));
+            hilos.extend(o.hilos);
+            velos.junta(&o.telas);
+        }
+        hilos.extend(lindero::cables());
+        self.hilos = Some(Hilos::new(gl, &hilos));
+        self.telas = Some(sube_malla(gl, &velos, &[]));
     }
 
     fn paso_praditos(&mut self) {
@@ -588,44 +632,58 @@ impl Escena {
         gl.viewport(0, 0, n, n);
         let p = &self.p.mapa;
         p.usa(&gl);
-        let tramos =
-            |v: Vec<&trazado::Tramo>| -> (Vec<f32>, Vec<f32>) { (v.iter().flat_map(|s| [s.a.x, s.a.y, s.b.x, s.b.y]).collect(), v.iter().map(|s| s.m).collect()) };
-        let (c, m) = tramos(trazado::calles().collect());
-        p.varios(&gl, "uCalles", &c, 4);
-        p.varios(&gl, "uMedio", &m, 1);
-        let (c, m) = tramos(trazado::VIAS.iter().collect());
-        p.varios(&gl, "uVias", &c, 4);
-        p.varios(&gl, "uVMedio", &m, 1);
-        p.varios(&gl, "uSenderos", &trazado::SENDEROS.iter().flat_map(|(a, b)| [a.x, a.y, b.x, b.y]).collect::<Vec<_>>(), 4);
-        p.varios(&gl, "uContorno", &trazado::CONTORNO.iter().flat_map(|a| [a.x, a.y]).collect::<Vec<_>>(), 2);
-        let mut lamp: Vec<f32> = trazado::postes()
-            .iter()
-            .flat_map(|p| {
-                let q = p.p + p.hacia * 2.0;
-                [q.x, q.y, 6.6, 1.0]
-            })
-            .collect();
-        lamp.extend(trazado::faroles().iter().flat_map(|p| [p.x, p.y, 3.0, 0.75]));
-        for x in [-6.0f32, 6.0] {
-            lamp.extend([trazado::PORTICO.x + x, trazado::PORTICO.y, 5.0, 1.0]);
-        }
-        lamp.extend([trazado::KIOSCO.x, trazado::KIOSCO.y, 3.4, 0.9]);
-        for x in [-3.6f32, 0.0, 3.6] {
-            lamp.extend([trazado::PABELLON.x + x, trazado::PABELLON.y, 3.4, 0.7]);
-        }
-        lamp.truncate(104 * 4);
-        p.i(&gl, "uLamparas", lamp.len() as i32 / 4);
-        p.varios(&gl, "uLamp", &lamp, 4);
-        p.v4(&gl, "uCirculo", [trazado::CIRCULO.x, trazado::CIRCULO.y, trazado::CIRCULO_R, 1.05]);
-        p.v3(&gl, "uPlaza", [trazado::PLAZOLETA.x, trazado::PLAZOLETA.y, trazado::PLAZOLETA_R]);
-        p.v3(&gl, "uCuadroMapa", [x0, z0, l]);
+        let plano = Self::plano();
+        let bloque = Bloque::new(&gl, 400 * 4, 1);
+        bloque.pon(&gl, &plano);
         gl.disable(Gl::DEPTH_TEST);
-        self.pantalla();
+        // Por franjas, para que ningún dibujo tome demasiado tiempo en tarjetas lentas.
+        gl.enable(Gl::SCISSOR_TEST);
+        for i in 0..4 {
+            gl.scissor(0, n * i / 4, n, n / 4);
+            self.pantalla();
+        }
+        gl.disable(Gl::SCISSOR_TEST);
         gl.enable(Gl::DEPTH_TEST);
         gl.delete_framebuffer(Some(&f));
         gl.delete_renderbuffer(Some(&prof));
         alt.borra(&gl);
         self.texturas.extend([ta, tb]);
+    }
+
+    /// El plano como lo lee `mapa.frag`: ocho filas que dicen dónde empieza y cuánto mide cada lista, y las listas.
+    fn plano() -> Vec<f32> {
+        use trazado::*;
+        let mut v = vec![[0.0f32; 4]; 8];
+        let tramos = |s: &mut dyn Iterator<Item = &Tramo>| -> Vec<[f32; 4]> { s.flat_map(|s| [[s.a.x, s.a.y, s.b.x, s.b.y], [s.m, 0.0, 0.0, 0.0]]).collect() };
+        let calles = tramos(&mut calles());
+        let vias = tramos(&mut VIAS.iter());
+        let contorno: Vec<[f32; 4]> = CONTORNO.iter().map(|p| [p.x, p.y, 0.0, 0.0]).collect();
+        let senderos: Vec<[f32; 4]> = senderos().iter().map(|(a, b)| [a.x, a.y, b.x, b.y]).collect();
+        let mut luces: Vec<[f32; 4]> = postes()
+            .iter()
+            .map(|p| {
+                let q = p.p + p.hacia * 2.0;
+                [q.x, q.y, 6.6, 1.0]
+            })
+            .collect();
+        luces.extend(faroles().iter().map(|p| [p.x, p.y, 5.6, 0.95]));
+        for x in [-6.0f32, 6.0] {
+            luces.push([PORTICO.x + x, PORTICO.y, 5.4, 1.0]);
+        }
+        luces.push([KIOSCO.x, KIOSCO.y, 3.8, 0.9]);
+        for x in [-4.4f32, 0.0, 4.4] {
+            let p = PABELLON + v2(x, 0.0).y(0.0).gira_y(PABELLON_GIRO).xz();
+            luces.push([p.x, p.y, 3.6, 0.7]);
+        }
+        let anillos = vec![[CIRCULO.x, CIRCULO.y, CIRCULO_R, 1.05], [ANILLO.0.x, ANILLO.0.y, ANILLO.1, 0.9], [PLAZOLETA.x, PLAZOLETA.y, PLAZOLETA_R, 0.0]];
+        for (i, (l, de)) in [(calles, 2), (vias, 2), (contorno, 1), (senderos, 1), (luces, 1), (anillos, 1)].into_iter().enumerate() {
+            v[i] = [v.len() as f32, (l.len() / de) as f32, SENDERO_M, 0.0];
+            v.extend(l);
+        }
+        v[6] = [MAPA_X, MAPA_Z, MAPA_LADO, 0.0];
+        v[7] = [ANTESALA.0.x, ANTESALA.0.y, ANTESALA.1.x, ANTESALA.1.y];
+        assert!(v.len() <= 400, "el plano no cabe en el bloque: {}", v.len());
+        v.into_flattened()
     }
 
     fn pantalla(&self) {
@@ -690,8 +748,7 @@ impl Escena {
         if self.actor.as_ref().is_some_and(|a| toca(pl, a.p + v3(0.0, 0.5, 0.0), 1.2 * a.tam)) {
             for (i, d) in self.praditos.iter().enumerate() {
                 if i == praditos::COLA {
-                    let t = self.tiempo;
-                    p.v4(gl, "uOpc", [0.0, 0.055 * (t * 1.9).sin() + 0.02 * (t * 4.3).sin(), 0.03 * (t * 1.4).cos(), 0.0]);
+                    p.v4(gl, "uOpc", [0.0, self.cola[0], self.cola[1], 0.0]);
                 }
                 d.pinta(gl);
                 if i == praditos::COLA {
@@ -789,9 +846,11 @@ impl Escena {
         self.bloque.pon(&gl, &d);
 
         // Posiciones de lo que se mueve.
-        if let Some(a) = &self.actor {
+        if let Some(a) = self.actor {
             let base = M4::coloca(a.p, a.giro, a.tam);
-            for (d, m) in self.praditos.iter().zip(praditos::pose(a.gesto, mo.t, a.paso, a.fuerza)) {
+            let (partes, cola) = self.anima.cuadro(a.gesto, mo.t, mo.dt, a.paso, a.fuerza, a.giro);
+            self.cola = cola;
+            for (d, m) in self.praditos.iter().zip(partes) {
                 d.mueve(&gl, &[copia(&(base * m), [1.0; 3], 0.0)]);
             }
             if let Some(d) = self.hoja_vuelo.as_ref().filter(|_| a.gesto == Gesto::Vuela) {
@@ -808,9 +867,10 @@ impl Escena {
             }
         }
         if let Some(d) = &self.plumas {
-            let c: Vec<Copia16> = parque::PLUMAS
+            let c: Vec<Copia16> = portico::plumas()
                 .iter()
-                .map(|(p, g)| copia(&(M4::coloca(*p + v3(0.0, 0.95, 0.0), *g, 1.0) * M4::gira(v3(0.0, 0.0, 1.0), self.pluma * 1.42)), [1.0; 3], 0.0))
+                .zip(self.pluma)
+                .map(|((p, g), k)| copia(&(M4::coloca(*p + v3(0.0, portico::EJE, 0.0), *g, 1.0) * M4::gira(v3(0.0, 0.0, 1.0), k * 1.42)), [1.0; 3], 0.0))
                 .collect();
             d.mueve(&gl, &c);
         }
@@ -935,7 +995,7 @@ impl Escena {
             let p = &self.p.suelo;
             p.usa(&gl);
             p.m4(&gl, "uProy", &vp.0);
-            p.v4(&gl, "uArbol", [trazado::ARBOL.x, trazado::ARBOL.y, 13.0, 0.0]);
+            p.v4(&gl, "uArbol", [trazado::ARBOL.x, trazado::ARBOL.y, 16.0, 0.0]);
             s.pinta(&gl);
         }
         if let Some(s) = self.montes.as_ref().filter(|_| om & 256 == 0) {
@@ -958,6 +1018,20 @@ impl Escena {
             p.v2(&gl, "uLejos", [130.0, k]);
             gl.bind_vertex_array(Some(&self.vacio));
             gl.draw_arrays(Gl::TRIANGLE_STRIP, 0, 4);
+        }
+        // Alambres y cables, encima de todo lo sólido.
+        if let Some(t) = self.telas.as_ref().filter(|_| om & 128 == 0) {
+            let p = &self.p.tela;
+            p.usa(&gl);
+            p.m4(&gl, "uProy", &vp.0);
+            p.v4(&gl, "uOpc", [0.0; 4]);
+            t.pinta(&gl);
+        }
+        if let Some(h) = self.hilos.as_ref().filter(|_| om & 128 == 0) {
+            let p = &self.p.hilo;
+            p.usa(&gl);
+            p.m4(&gl, "uProy", &vp.0);
+            h.pinta(&gl);
         }
         if a.noche > 0.5 && clima.lluvia < 0.9 {
             let p = &self.p.luciernaga;

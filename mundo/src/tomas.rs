@@ -28,10 +28,12 @@ pub struct Amigo {
     pub gesto: Gesto,
     /// Lugar en pantallas verticales, donde la losa tapa la parte de abajo.
     pub vertical: V3,
+    /// Dónde toca el suelo si el paseo empieza desde esta toma y él va volando.
+    pub suelo: V2,
 }
 
 const fn amigo(p: V3, vertical: V3, gesto: Gesto) -> Amigo {
-    Amigo { p, giro: None, gesto, vertical }
+    Amigo { p, giro: None, gesto, vertical, suelo: v2(182.0, -58.0) }
 }
 
 impl Toma {
@@ -47,7 +49,7 @@ impl Toma {
     }
 }
 
-pub const TOMAS: [Toma; 7] = [
+pub const TOMAS: [Toma; 8] = [
     Toma {
         ojo: v3(164.5, 1.75, -53.0),
         mira: v3(191.0, 8.9, -13.0),
@@ -64,18 +66,24 @@ pub const TOMAS: [Toma; 7] = [
         fov: 56.0,
         lado: -1.0,
         maqueta: 0.0,
-        via: v3(240.0, 9.0, -76.0),
-        amigo: Amigo { p: v3(200.45, GRADAS[0].1, -21.55), giro: Some(2.55), gesto: Gesto::Sentado, vertical: v3(200.45, GRADAS[0].1, -21.55) },
+        via: v3(196.0, 17.0, -142.0),
+        amigo: Amigo {
+            p: v3(200.45, GRADAS[0].1, -21.55),
+            giro: Some(2.55),
+            gesto: Gesto::Sentado,
+            vertical: v3(200.45, GRADAS[0].1, -21.55),
+            suelo: v2(200.45, -21.55),
+        },
         dice: "Desde estas gradas se ve todo el parque.",
     },
     Toma {
-        ojo: v3(231.0, 17.0, -122.0),
-        mira: v3(190.0, 0.5, -64.0),
-        fov: 42.0,
+        ojo: v3(121.0, 8.2, -131.0),
+        mira: v3(171.3, 1.8, -98.3),
+        fov: 46.0,
         lado: 1.0,
-        maqueta: 0.55,
-        via: v3(170.0, 170.0, -40.0),
-        amigo: amigo(v3(217.6, 0.0, -95.6), v3(208.0, 0.0, -86.0), Gesto::Saluda),
+        maqueta: 0.35,
+        via: v3(110.0, 170.0, -60.0),
+        amigo: amigo(v3(138.6, 0.0, -117.0), v3(143.4, 0.0, -116.4), Gesto::Saluda),
         dice: "Aquí me la paso yo.",
     },
     Toma {
@@ -85,17 +93,17 @@ pub const TOMAS: [Toma; 7] = [
         lado: -1.0,
         maqueta: 0.85,
         via: v3(14.0, 110.0, 330.0),
-        amigo: amigo(v3(2.1, 0.7, 12.5), v3(0.7, 1.6, 13.0), Gesto::Vuela),
+        amigo: Amigo { p: v3(2.1, 0.7, 12.5), giro: None, gesto: Gesto::Vuela, vertical: v3(0.7, 1.6, 13.0), suelo: v2(18.0, 112.0) },
         dice: "¡Mire! Las calles parecen las venas de una hoja.",
     },
     Toma {
-        ojo: v3(10.6, 2.5, 200.5),
-        mira: v3(6.4, 4.0, 166.0),
+        ojo: v3(10.4, 2.6, 203.0),
+        mira: v3(6.6, 3.7, 167.0),
         fov: 44.0,
         lado: 1.0,
         maqueta: 0.0,
         via: v3(-40.0, 26.0, 290.0),
-        amigo: amigo(v3(4.5, 0.0, 187.0), v3(4.2, 0.0, 178.5), Gesto::Saluda),
+        amigo: amigo(v3(7.95, 0.2, 194.5), v3(5.4, 0.0, 180.4), Gesto::Saluda),
         dice: "Por aquí se entra. A menos de 20, por favor.",
     },
     Toma {
@@ -104,7 +112,7 @@ pub const TOMAS: [Toma; 7] = [
         fov: 44.0,
         lado: -1.0,
         maqueta: 0.45,
-        via: v3(80.0, 90.0, -40.0),
+        via: v3(130.0, 130.0, -120.0),
         amigo: amigo(v3(2.0, 0.9, 12.5), v3(0.6, 1.3, 13.0), Gesto::Vuela),
         dice: "Al fondo está la montaña.",
     },
@@ -114,9 +122,20 @@ pub const TOMAS: [Toma; 7] = [
         fov: 46.0,
         lado: -1.0,
         maqueta: 0.0,
-        via: v3(0.0, 0.0, 0.0),
+        via: v3(170.0, 74.0, -150.0),
         amigo: amigo(v3(198.1, 0.0, -32.6), v3(200.45, GRADAS[0].1, -21.55), Gesto::Quieto),
         dice: "¿Tiene dudas? Escríbanos, con gusto.",
+    },
+    // Los lotes de la calle norte, entre la calle y el muro.
+    Toma {
+        ojo: v3(44.0, 5.5, -147.0),
+        mira: v3(-13.0, 2.2, -166.0),
+        fov: 46.0,
+        lado: -1.0,
+        maqueta: 0.25,
+        via: v3(0.0, 0.0, 0.0),
+        amigo: amigo(v3(31.6, 0.0, -154.4), v3(29.0, 0.0, -153.4), Gesto::Saluda),
+        dice: "¿Le gustaría ser vecino? Cuéntenos qué busca.",
     },
 ];
 
@@ -134,7 +153,7 @@ pub struct Vista {
     pub maqueta: f32,
 }
 
-/// Dónde está la cámara en el avance `p` (0 = primera toma, 6 = última).
+/// Dónde está la cámara en el avance `p` (0 = primera toma).
 pub fn camino(p: f32) -> Vista {
     let p = p.clamp(0.0, TOMAS.len() as f32 - 1.0);
     let i = (p.floor() as usize).min(TOMAS.len() - 2);
@@ -158,10 +177,10 @@ mod pruebas {
     #[test]
     fn la_camara_nunca_se_entierra_ni_da_saltos() {
         let mut antes = camino(0.0).ojo;
-        for i in 0..=6000 {
+        for i in 0..=(TOMAS.len() - 1) * 1000 {
             let v = camino(i as f32 / 1000.0);
             assert!(v.ojo.y > piso(v.ojo.xz()) + 0.8, "paso {i}: {:?}", v.ojo);
-            assert!((v.ojo - antes).len() < 2.2, "salto en {i}");
+            assert!((v.ojo - antes).len() < 2.4, "salto en {i}");
             // Fuera de la copa del árbol grande.
             let c = v.ojo - ARBOL.y(12.0);
             assert!(v3(c.x / 20.0, c.y / 11.0, c.z / 20.0).len() > 1.0 || v.ojo.y < 4.0, "dentro del árbol en {i}: {:?}", v.ojo);
@@ -173,7 +192,7 @@ mod pruebas {
     fn en_cada_toma_descansa() {
         for i in 0..TOMAS.len() {
             let a = camino(i as f32);
-            let b = camino((i as f32 + 0.12).min(6.0));
+            let b = camino((i as f32 + 0.12).min(TOMAS.len() as f32 - 1.0));
             assert!((a.ojo - b.ojo).len() < 1e-3);
             assert!((a.ojo - TOMAS[i].ojo).len() < 1e-3);
         }

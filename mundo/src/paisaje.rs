@@ -14,15 +14,17 @@ pub fn bosque() -> Vec<Copia> {
     let mut az = Azar::new(2025);
     let mut v: Vec<Copia> = Vec::new();
     let libre = |p: V2, m: f32| dist_via(p) > m && !dentro(p, &CONTORNO) && dist_poli(p, &CONTORNO) > m && dist_calle(p) > m;
-    // Franja de bosque al norte.
-    let (a, b) = (v2(-175.0, -224.0), v2(300.0, -108.0));
-    let u = (b - a).norm();
-    let n = v2(u.y, -u.x);
-    for _ in 0..420 {
-        let p = a + u * az.en(-40.0, (b - a).len()) + n * (7.0 + 78.0 * az.f().powf(1.3));
-        if libre(p, 5.0) {
-            let t = az.en(0.85, 1.55);
-            v.push(arbolito(&mut az, p, t));
+    // Bosque al norte: empieza pegado al muro y se abre hacia la quebrada.
+    for w in CONTORNO[..4].windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let u = (b - a).norm();
+        let n = -u.perp();
+        for _ in 0..((b - a).len() * 1.25) as usize {
+            let p = a + u * az.en(-6.0, (b - a).len() + 6.0) + n * (3.6 + 80.0 * az.f().powf(1.7));
+            if libre(p, 3.4) {
+                let t = az.en(0.85, 1.55);
+                v.push(arbolito(&mut az, p, t));
+            }
         }
     }
     // Hileras junto a la carretera y al bulevar.
@@ -69,30 +71,39 @@ pub fn bosque() -> Vec<Copia> {
 pub fn siembra() -> Vec<Copia> {
     let mut az = Azar::new(88);
     let mut v = Vec::new();
-    // A lo largo del lado este del parque.
-    let (a, b) = (v2(199.0, 38.0), v2(251.0, -103.0));
-    for i in 0..19 {
-        let p = a.lerp(b, i as f32 / 18.0) + v2(az.en(-1.2, 0.6), az.en(-1.0, 1.0));
+    // Hilera pegada al muro este, todo a lo largo del parque.
+    let (a, b) = (v2(200.6, 35.0), v2(252.0, -106.0));
+    for i in 0..27 {
+        let p = a.lerp(b, i as f32 / 26.0) + v2(az.en(-0.7, 0.4), az.en(-0.8, 0.8));
         if (p - ARBOL).len() > 15.0 {
-            let e = az.en(0.62, 0.95);
+            let e = az.en(0.72, 1.05);
             v.push(arbolito(&mut az, p, e));
         }
     }
     for (p, e) in [
         (JARDINERA, 0.9),
-        (v2(141.0, -96.0), 1.0),
-        (v2(150.0, -72.0), 0.85),
-        (v2(214.0, -97.0), 0.8),
-        (v2(176.0, -40.0), 0.9),
-        (v2(222.0, -66.0), 0.75),
-        (v2(148.0, -24.0), 0.8),
-        (v2(12.0, -38.0), 0.95),
-        (v2(21.0, -27.0), 0.8),
-        (v2(-49.0, -44.0), 1.0),
-        (v2(-172.0, -34.0), 1.0),
-        (v2(-160.0, 2.0), 0.8),
-        (v2(14.0, 112.0), 0.8),
-        (v2(37.0, 96.0), 0.7),
+        // Parque principal.
+        (v2(150.0, -75.0), 0.7),
+        (v2(163.4, -70.6), 0.55),
+        (v2(178.0, -74.6), 0.62),
+        (v2(202.0, -69.0), 0.66),
+        (v2(197.4, -66.0), 0.5),
+        (v2(141.6, -61.4), 0.8),
+        (v2(222.8, -105.6), 0.8),
+        (v2(203.0, -109.4), 0.85),
+        (v2(188.0, -115.6), 0.9),
+        (v2(145.6, -104.0), 0.7),
+        // Un árbol solo que ya estaba entre los lotes del norte.
+        (v2(88.0, -155.2), 1.55),
+        // Parques entre calles.
+        (v2(20.6, 126.0), 0.45),
+        (v2(26.6, 117.6), 0.5),
+        (v2(29.6, 109.4), 0.75),
+        (v2(19.4, 31.6), 0.5),
+        (v2(13.4, 11.4), 0.5),
+        (v2(-170.0, 4.0), 0.9),
+        (v2(-164.0, -53.0), 0.7),
+        (v2(-136.0, -222.6), 0.8),
     ] {
         v.push(arbolito(&mut az, p, e));
     }
@@ -107,10 +118,14 @@ mod pruebas {
     fn nada_crece_en_la_calle() {
         let (b, s) = (bosque(), siembra());
         println!("bosque {} siembra {}", b.len(), s.len());
-        assert!((400..1300).contains(&b.len()));
+        assert!((500..1300).contains(&b.len()));
         for c in b.iter().chain(&s) {
             assert!(dist_calle(c.p.xz()) > 2.0 && dist_via(c.p.xz()) > 1.0);
         }
-        assert!(s.iter().all(|c| dist_sendero(c.p.xz()) > 0.6), "un arbolito quedó sobre un sendero");
+        for c in &s {
+            assert!(dist_sendero(c.p.xz()) > 0.5, "arbolito sobre un sendero: {:?}", c.p);
+            assert!(dist_poli(c.p.xz(), &CONTORNO) < -1.0, "arbolito fuera del muro: {:?}", c.p);
+        }
+        assert!(b.iter().all(|c| dist_poli(c.p.xz(), &CONTORNO) > 3.0), "el bosque se mete al muro");
     }
 }

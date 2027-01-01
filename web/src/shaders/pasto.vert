@@ -13,10 +13,10 @@ void main() {
   vec2 uv = (p - uMapa.xy) * uMapa.z;
   vec4 A = textureLod(uMapaA, uv, 0.), B = textureLod(uMapaB, uv, 0.);
   float medio = uPasto.z * uPasto.w * .5, r = length(p - uPasto.xy), d = length(p - uOjo.xz);
-  float vive = step(.22, A.r) * (1. - step(1.02, A.r) * step(A.r, 2.40)) * step(.06, A.g) * step(B.b, -1.) * step(uPasto2.x, d);
+  float vive = step(.22, A.r) * (1. - step(1.02, A.r) * step(A.r, 2.40)) * step(.06, A.g) * step(B.b, -.22) * step(uPasto2.x, d);
   // Bajo el árbol grande casi no crece.
   float da = length(p - GRANDE);
-  vive *= step(b.x, .25 + smoothstep(6., 13., da));
+  vive *= step(b.x, .18 + smoothstep(8., 16., da)) * step(3.6, length(p - vec2(136.8, -121.0)));
   float alto = uPasto2.z * (.55 + .75 * b.y) * (.75 + .6 * ru(p * .21).b) * (1. - smoothstep(medio * .72, medio, r)) * vive;
   int k = gl_VertexID;
   float y = k < 2 ? 0. : k < 4 ? .55 : 1.;

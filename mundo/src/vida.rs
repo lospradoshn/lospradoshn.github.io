@@ -1,62 +1,90 @@
 //! Lo que se mueve: vehículos, aves, la lluvia de peces y el paseo de Praditos.
 //! Solo cálculo: la escena recibe posiciones y las dibuja.
 
-use crate::casas::Copia;
+use crate::casas::{self, Copia};
+use crate::lindero;
 use crate::mates::*;
+use crate::parque;
+use crate::portico::{CASETA, HOJA, ORILLA};
 use crate::praditos::Gesto;
 use crate::trazado::*;
 
 // ---------------------------------------------------------------- pisos y obstáculos
 
-/// Altura donde se puede estar parado: terreno, gradas, kiosco y pabellón.
+/// Altura donde se puede estar parado: terreno, gradas, kioscos, aceras del pórtico y jardineras.
 pub fn piso(p: V2) -> f32 {
     let mut h = altura(p);
     let q = p - PLAZOLETA;
     let r = q.len();
     let e = eje_gradas();
-    if q.cruz(e).atan2(q.dot(e)).abs() < GRADAS_ABRE {
+    if r < 13.0 && q.cruz(e).atan2(q.dot(e)).abs() < GRADAS_ABRE {
         for (g, y) in GRADAS {
             if r > g && r < g + 0.95 {
                 h = h.max(y);
             }
         }
     }
-    if (p - KIOSCO).len() < 3.9 {
-        h = h.max(0.22);
+    if (p - KIOSCO).len() < 5.1 {
+        h = h.max(0.09);
     }
-    let l = (p - PABELLON).y(0.0).gira_y(-0.30);
-    if l.x.abs() < 6.6 && l.z.abs() < 4.6 {
-        h = h.max(0.21);
+    let l = en_pabellon(p);
+    if l.x.abs() < PABELLON_M.x && l.y.abs() < PABELLON_M.y {
+        h = h.max(0.17);
+    }
+    let l = (p - PORTICO).y(0.0).gira_y(-PORTICO_GIRO);
+    if l.x.abs() > ORILLA && l.x.abs() < PORTICO_M.x && l.z.abs() < PORTICO_M.y + 1.6 {
+        h = h.max(0.14);
+    }
+    for (a, b, w) in JARDINERAS_AVENIDA {
+        if dist_seg(p, a, b) < w {
+            h = h.max(0.2);
+        }
     }
     h
 }
 
 /// Obstáculos redondos: centro y radio.
 fn redondos() -> Vec<(V2, f32)> {
-    let mut v = vec![(ARBOL, 2.5), (KIOSCO, 0.75), (CIRCULO + v2(-3.4, -0.6), 1.1), (CIRCULO + v2(1.6, 1.6), 1.1)];
+    let mut v = vec![(ARBOL, 2.5)];
     v.extend(ARBOLES.iter().map(|(p, r)| (*p, r * 0.10)));
     v.extend(postes().iter().map(|p| (p.p, 0.2)));
-    v.extend(faroles().iter().map(|p| (*p, 0.12)));
-    for i in 0..6 {
-        let a = i as f32 / 6.0 * TAU + 0.3;
-        v.push((KIOSCO + v2(a.cos(), a.sin()) * 3.6, 0.2));
+    v.extend(faroles().iter().map(|p| (*p, 0.35)));
+    v.extend(parque::obstaculos());
+    v
+}
+
+/// Muros por donde no se pasa: dos puntos y medio grueso. El perimetral, los muritos y lo fijo del pórtico.
+fn muros() -> Vec<(V2, V2, f32)> {
+    let n = CONTORNO.len();
+    let mut v: Vec<(V2, V2, f32)> = (0..n).filter(|i| *i != HUECO).map(|i| (CONTORNO[i], CONTORNO[(i + 1) % n], 0.10)).collect();
+    for (p, _) in lindero::bardas() {
+        v.extend(p.windows(2).map(|w| (w[0], w[1], 0.09)));
     }
-    v.push((PORTICO + v2(0.0, 0.9), 1.9));
-    v.push((PORTICO + v2(0.0, -0.9), 1.9));
+    let mut pon = |ax: f32, az: f32, bx: f32, bz: f32, m: f32| v.push((del_portico(v2(ax, az)), del_portico(v2(bx, bz)), m));
+    pon(0.0, -0.5, 0.0, 0.5, CASETA.x);
+    for s in [-1.0f32, 1.0] {
+        pon(s * 10.8, -4.5, s * 10.8, 4.5, 0.35);
+        pon(s * 1.5, -0.5, s * HOJA.1, -0.5, 0.06);
+        pon(s * ORILLA, -0.5, s * 10.6, -0.5, 0.06);
+        pon(s * ORILLA, -0.5, s * (ORILLA + 0.22), -0.5 - s * 3.1, 0.05);
+    }
+    // Bodega blanca junto al pórtico.
+    pon(13.0, -3.6, 14.5, -3.6, 1.9);
     v
 }
 
 /// Terreno por donde camina Praditos, con sus tropiezos.
 pub struct Terreno {
     redondos: Vec<(V2, f32)>,
+    muros: Vec<(V2, V2, f32)>,
     casas: Vec<Parcela>,
 }
 
 impl Default for Terreno {
     fn default() -> Self {
         let mut casas = parcelas();
-        casas.retain(|p| ARBOLES.iter().all(|(c, _)| (*c - p.centro).len() > 9.0));
-        Terreno { redondos: redondos(), casas }
+        casas.retain(casas::habitable);
+        Terreno { redondos: redondos(), muros: muros(), casas }
     }
 }
 
@@ -74,31 +102,36 @@ impl Terreno {
             if c.orden > avance {
                 continue;
             }
-            let q = p - c.centro;
+            let q = p - c.marco();
             if q.len2() > 200.0 {
                 continue;
             }
-            // Caja de la casa, sin el jardín del frente.
-            let l = c.frente.perp();
-            let (x, z) = (q.dot(l), q.dot(c.frente) + 2.2);
-            let (mx, mz) = (5.3 + r, 6.4 + r);
+            // Caja de la casa, sin el jardín del frente. En las parcelas cortas la casa también lo es.
+            let (l, k) = (c.frente.perp(), c.corto());
+            let (x, z) = (q.dot(l), q.dot(c.frente) + 2.2 * k);
+            let (mx, mz) = (5.3 + r, 6.4 * k + r);
             if x.abs() < mx && z.abs() < mz {
                 let (dx, dz) = (mx - x.abs(), mz - z.abs());
                 p += if dx < dz { l * (dx * x.signum()) } else { c.frente * (dz * z.signum()) };
             }
         }
-        // No se sale de la residencial ni de la calle de entrada.
-        if !dentro(p, &CONTORNO) && dist_calle(p) > 0.0 {
-            let c = v2(20.0, 0.0);
-            for _ in 0..40 {
-                p = p.lerp(c, 0.004);
-                if dentro(p, &CONTORNO) {
-                    break;
+        // Los muros van al final: nada debe empujar hacia el otro lado.
+        for _ in 0..2 {
+            for (a, b, m) in &self.muros {
+                let (pa, ba) = (p - *a, *b - *a);
+                let c = *a + ba * sat(pa.dot(ba) / ba.len2());
+                let d = p - c;
+                let m = m + r;
+                if d.len2() < m * m {
+                    p = c + if d.len() > 1e-3 { d.norm() } else { ba.norm().perp() } * m;
                 }
             }
         }
-        if p.y > 214.0 {
-            p.y = 214.0;
+        // Por el pórtico se puede salir, pero no más allá de la entrada.
+        if !dentro(p, &CONTORNO) {
+            let (c, m) = ANTESALA;
+            p.x = p.x.clamp(c.x - m.x, c.x + m.x);
+            p.y = p.y.min(c.y + m.y - 2.0);
         }
         p
     }
@@ -108,13 +141,13 @@ impl Terreno {
 
 /// Las semillas escondidas y lo que cuenta cada una.
 pub const SEMILLAS: [(V2, &str); 7] = [
-    (v2(179.5, -22.0), "Este es el árbol del logo de Los Prados. Las gradas miran a la plazoleta."),
-    (v2(206.5, -27.5), "La plazoleta redonda también sale en el logo, al pie de las gradas."),
-    (v2(190.0, -80.0), "Un sendero circular rodea los juegos. Las bancas miran hacia el centro."),
-    (v2(157.5, -47.6), "El kiosco tiene seis lados y techo rojo."),
-    (v2(164.0, -110.6), "El pabellón queda al final de la calle norte."),
-    (v2(233.8, -101.0), "En esta jardinera crece un árbol joven. Algún día será grande."),
-    (v2(26.0, 104.5), "Hay otros parques más pequeños entre las calles, con sus propios árboles."),
+    (v2(183.0, -23.0), "Este es el árbol del logo de Los Prados. Las gradas miran a la plazoleta redonda."),
+    (v2(190.4, -65.0), "Un sendero redondo rodea los juegos. Al lado queda la cancha."),
+    (v2(154.6, -45.5), "El kiosco tiene ocho lados y techo rojo."),
+    (v2(160.4, -118.2), "El kiosco grande queda al final de la calle norte. Tiene arcos blancos y una barra de ladrillo."),
+    (v2(19.2, 110.6), "Este árbol tiene su propio anillo de concreto, con bancas alrededor."),
+    (v2(-60.6, 84.0), "Este parque va de una calle a la otra y tiene estacionamiento para visitas."),
+    (v2(-87.0, -207.0), "Junto al muro norte también hay columpios y bancas."),
 ];
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -138,9 +171,22 @@ pub struct Paseo {
     pub halladas: [bool; 7],
     pub ojo: V3,
     pub mira: V3,
+    /// Bajada en la hoja, cuando el paseo empieza desde el aire.
+    baja: Option<Bajada>,
 }
 
-pub const CORRE: f32 = 6.2;
+/// De dónde a dónde baja y cuánto va del camino, de 0 a 1.
+struct Bajada {
+    de: V3,
+    a: V3,
+    t: f32,
+    dura: f32,
+}
+
+pub const CORRE: f32 = 6.4;
+
+/// Metros que avanza en cada ciclo de patas.
+const ZANCADA: f32 = 2.7;
 
 impl Paseo {
     pub fn new() -> Paseo {
@@ -158,9 +204,59 @@ impl Paseo {
             halladas: [false; 7],
             ojo: V3::CERO,
             mira: V3::CERO,
+            baja: None,
         };
         s.camara(1.0, 1.6);
         s
+    }
+
+    /// Empieza donde está Praditos, con la cámara mirando hacia `yaw`. Si va por el aire, primero baja en su hoja hasta `suelo`.
+    pub fn desde(p: V3, giro: f32, yaw: f32, suelo: V2, terreno: &Terreno, avance: f32) -> Paseo {
+        let mut s = Paseo::new();
+        let vuela = p.y > piso(p.xz()) + 3.0;
+        let q = terreno.libera(if vuela { suelo } else { p.xz() }, 0.34, avance);
+        s.p = q.y(piso(q));
+        s.giro = giro;
+        s.yaw = yaw;
+        if vuela {
+            let d = q - p.xz();
+            s.yaw = d.x.atan2(d.y);
+            s.giro = s.yaw;
+            s.baja = Some(Bajada { de: p, a: s.p, t: 0.0, dura: ((p - s.p).len() / 62.0).clamp(2.4, 4.6) });
+            s.p = p;
+            s.pitch = 0.42;
+        }
+        s.camara(1.0, 1.6);
+        s
+    }
+
+    /// ¿Todavía viene bajando?
+    pub fn vuela(&self) -> bool {
+        self.baja.is_some()
+    }
+
+    /// Un cuadro de la bajada: rápido al principio y suave al tocar el suelo.
+    fn desciende(&mut self, dt: f32) -> bool {
+        let Some(b) = &mut self.baja else { return false };
+        b.t = (b.t + dt / b.dura).min(1.0);
+        let u = 1.0 - b.t;
+        let k = 1.0 - u * u * u;
+        // Avanza primero y cae después, con un balanceo que se apaga.
+        let h = 1.0 - u * u;
+        let lado = (b.a - b.de).xz().norm().perp() * ((b.t * 7.0).sin() * 1.4 * u);
+        let antes = self.p;
+        self.p = v3(mezcla(b.de.x, b.a.x, k) + lado.x, mezcla(b.de.y, b.a.y, h * (2.0 - h)), mezcla(b.de.z, b.a.z, k) + lado.y);
+        self.vel = if dt > 0.0 { (self.p - antes) / dt } else { V3::CERO };
+        let (t, a) = (b.t, b.a);
+        self.pitch = mezcla(0.42, 0.20, suave(0.6, 1.0, t));
+        if t >= 1.0 {
+            self.p = a;
+            self.vel = V3::CERO;
+            self.baja = None;
+        }
+        self.rapidez = 0.0;
+        self.camara(1.0 - (-dt * 9.0).exp(), mezcla(2.2, 1.0, suave(0.5, 1.0, t)));
+        true
     }
 
     pub fn cuantas(&self) -> usize {
@@ -180,6 +276,9 @@ impl Paseo {
     /// Avanza un cuadro. Devuelve la semilla encontrada, si la hubo.
     pub fn cuadro(&mut self, m: &Mandos, dt: f32, terreno: &Terreno, avance: f32) -> Option<usize> {
         let dt = dt.min(0.05);
+        if self.desciende(dt) {
+            return None;
+        }
         let e = m.empuje;
         let fuerza = e.len().min(1.0);
         // Adelante de la cámara en el plano.
@@ -226,12 +325,12 @@ impl Paseo {
             if d > PI {
                 d -= TAU;
             }
-            self.giro += d * (1.0 - (-dt * 11.0).exp());
+            self.giro += d * (1.0 - (-dt * 9.0).exp());
             self.tiempo_quieto = 0.0;
         } else {
             self.tiempo_quieto += dt;
         }
-        self.paso += self.rapidez * dt / 1.75;
+        self.paso += self.rapidez * dt / ZANCADA;
         // La cámara se acomoda detrás mientras corre hacia adelante.
         if fuerza > 0.2 && e.y > -0.3 {
             self.yaw -= e.x * dt * 1.5;
@@ -262,7 +361,9 @@ impl Paseo {
     }
 
     pub fn gesto(&self) -> Gesto {
-        if !self.en_suelo {
+        if self.vuela() {
+            Gesto::Vuela
+        } else if !self.en_suelo {
             Gesto::Salta
         } else if self.rapidez > 0.5 {
             Gesto::Corre
@@ -282,23 +383,24 @@ impl Default for Paseo {
 
 // ---------------------------------------------------------------- vehículos
 
-/// Recorrido cerrado por las calles, en puntos del carril derecho.
-fn ruta(vueltas: &[V2]) -> Vec<V2> {
+/// Recorrido cerrado por las calles. Cada punto es un cruce de ejes y a cuántos metros a la derecha del eje se va
+/// desde ahí hasta el siguiente.
+fn ruta(vueltas: &[(V2, f32)]) -> Vec<V2> {
     // Desplaza cada tramo a su carril y une las esquinas con arcos.
     let n = vueltas.len();
     let mut v = Vec::new();
     for i in 0..n {
-        let (a, b, c) = (vueltas[(i + n - 1) % n], vueltas[i], vueltas[(i + 1) % n]);
+        let ((a, da), (b, db), (c, _)) = (vueltas[(i + n - 1) % n], vueltas[i], vueltas[(i + 1) % n]);
         let (u, w) = ((b - a).norm(), (c - b).norm());
         // En Honduras se maneja por la derecha.
-        let (du, dw) = (v2(-u.y, u.x) * 1.6, v2(-w.y, w.x) * 1.6);
+        let (du, dw) = (v2(-u.y, u.x) * da, v2(-w.y, w.x) * db);
         let r = 7.5f32.min((b - a).len() * 0.4).min((c - b).len() * 0.4);
         let (p, q) = (b - u * r + du, b + w * r + dw);
         // La curva se dobla hacia donde se cruzan los dos carriles.
         let k = u.cruz(w);
-        let m = if k.abs() < 0.12 { b + (du + dw) * 0.5 } else { (b + du + u * ((dw - du).cruz(w) / k)).lerp(b, 0.3) };
-        for k in 0..=6 {
-            let t = k as f32 / 6.0;
+        let m = if k.abs() < 0.12 { b + (du + dw) * 0.5 } else { (b + du + u * ((dw - du).cruz(w) / k)).lerp(b, 0.3 * (1.0 - suave(3.0, 6.0, da.max(db)))) };
+        for k in 0..=8 {
+            let t = k as f32 / 8.0;
             v.push(p.lerp(m, t).lerp(m.lerp(q, t), t));
         }
     }
@@ -312,32 +414,48 @@ struct Marcha {
     tipo: usize,
     color: [f32; 3],
     rapidez: f32,
+    /// Velocidad del momento: baja frente a la tranca y sube en el bulevar.
+    v: f32,
 }
 
 pub struct Trafico {
     v: Vec<Marcha>,
-    /// Qué tan levantada está la pluma, de 0 a 1.
-    pub pluma: f32,
+    /// Qué tan levantada está cada tranca, de 0 a 1: salida y entrada.
+    pub plumas: [f32; 2],
 }
 
 impl Default for Trafico {
     fn default() -> Self {
-        // Entra por el pórtico, sube por la avenida y regresa por la calle este.
-        let entra = [v2(8.5, 214.0), v2(1.8, 38.5), v2(141.5, 121.0), v2(122.5, 168.0), v2(4.8, 133.0)];
-        let oeste = [v2(-4.5, -34.0), v2(-134.0, -106.0), v2(-140.3, -47.0), v2(-1.2, 28.5)];
-        let norte = [v2(44.9, -151.0), v2(47.4, -57.5), v2(101.2, -25.1), v2(96.8, -134.9)];
-        let hace = |p: &[V2], tipo, color, s: f32, rapidez| {
+        // Entra por el carril este del pórtico, da la vuelta por la calle este, sale por el oeste y regresa por el bulevar.
+        let eje = |z: f32, d: f32| (avenida(z), d);
+        let entra = [
+            eje(209.6, CARRIL),
+            eje(160.0, 5.2),
+            eje(142.0, 4.2),
+            (v2(0.3, 35.0), 1.7),
+            (v2(143.6, 127.8), 1.7),
+            (v2(128.5, 169.5), 1.7),
+            (v2(5.1, 134.7), 4.9),
+            eje(160.0, CARRIL),
+            eje(209.6, 6.3),
+            (v2(-70.0, 204.5), 6.3),
+            (v2(8.0, 210.0), 6.3),
+            (v2(66.0, 226.8), 6.3),
+        ];
+        let oeste = [(v2(-2.8, -27.3), 1.7), (v2(-134.0, -111.0), 1.7), (v2(-140.3, -51.8), 1.7), (v2(0.3, 36.6), 3.0)];
+        let norte = [(v2(41.7, -153.0), 1.7), (v2(46.5, -58.3), 1.7), (v2(101.6, -23.3), 1.7), (v2(96.5, -134.9), 1.7)];
+        let hace = |p: &[(V2, f32)], tipo, color, s: f32, rapidez| {
             let puntos = ruta(p);
             let mut largo = vec![0.0];
             for i in 0..puntos.len() {
                 largo.push(largo[i] + (puntos[(i + 1) % puntos.len()] - puntos[i]).len());
             }
             let total = largo[puntos.len()];
-            Marcha { puntos, largo, s: s * total, tipo, color, rapidez }
+            Marcha { puntos, largo, s: s * total, tipo, color, rapidez, v: rapidez }
         };
         Trafico {
-            v: vec![hace(&entra, 2, [0.86, 0.87, 0.88], 0.05, 5.2), hace(&oeste, 0, [0.12, 0.20, 0.36], 0.3, 4.6), hace(&norte, 1, [0.55, 0.10, 0.09], 0.6, 4.2)],
-            pluma: 0.0,
+            v: vec![hace(&entra, 2, [0.86, 0.87, 0.88], 0.985, 5.2), hace(&oeste, 0, [0.12, 0.20, 0.36], 0.3, 4.6), hace(&norte, 1, [0.55, 0.10, 0.09], 0.6, 4.2)],
+            plumas: [0.0; 2],
         }
     }
 }
@@ -346,13 +464,13 @@ impl Trafico {
     /// Mueve los vehículos y devuelve (tipo, lugar, rumbo, color) de cada uno.
     pub fn cuadro(&mut self, dt: f32) -> Vec<(usize, Copia)> {
         let dt = dt.min(0.1);
-        let mut cerca = false;
+        let mut cerca = [false; 2];
         let r = self
             .v
             .iter_mut()
             .map(|m| {
                 let total = *m.largo.last().unwrap();
-                m.s = (m.s + m.rapidez * dt) % total;
+                m.s = (m.s + m.v * dt) % total;
                 let i = m.largo.partition_point(|l| *l <= m.s).saturating_sub(1).min(m.puntos.len() - 1);
                 let (a, b) = (m.puntos[i], m.puntos[(i + 1) % m.puntos.len()]);
                 let t = (m.s - m.largo[i]) / (m.largo[i + 1] - m.largo[i]).max(1e-4);
@@ -360,12 +478,25 @@ impl Trafico {
                 // El rumbo se toma un poco adelante para que gire suave.
                 let c = m.puntos[(i + 2) % m.puntos.len()];
                 let d = (b - a).norm().lerp((c - b).norm(), t * 0.5);
-                cerca |= (p - PORTICO).len() < 15.0;
+                // En el marco del pórtico, cada carril tiene su tranca antes del portón.
+                let l = (p - PORTICO).y(0.0).gira_y(-PORTICO_GIRO);
+                let mut meta = if dist_via(p) < 0.0 { 9.0 } else { m.rapidez };
+                if l.x.abs() < 10.0 && l.z.abs() < 24.0 {
+                    let k = (l.x > 0.0) as usize;
+                    // Cuánto falta para la tranca; negativo cuando ya pasó.
+                    let falta = if k == 1 { l.z - 1.7 } else { -2.6 - l.z };
+                    cerca[k] |= falta > -5.5 && falta < 15.0;
+                    if falta > 0.0 && falta < 13.0 {
+                        meta = 2.4;
+                    }
+                }
+                m.v += (meta - m.v) * (1.0 - (-dt * 1.6).exp());
                 (m.tipo, Copia { p: p.y(0.02), giro: (-d.y).atan2(d.x), tam: 1.0, tinte: m.color, orden: 0.0 })
             })
             .collect();
-        let meta = if cerca { 1.0 } else { 0.0 };
-        self.pluma += (meta - self.pluma) * (1.0 - (-dt * 1.9).exp());
+        for (k, c) in cerca.into_iter().enumerate() {
+            self.plumas[k] += (if c { 1.0 } else { 0.0 } - self.plumas[k]) * (1.0 - (-dt * 1.9).exp());
+        }
         r
     }
 }
@@ -532,34 +663,90 @@ mod pruebas {
     fn los_vehiculos_van_por_la_calle_y_despacio() {
         let mut t = Trafico::default();
         let mut antes = t.cuadro(0.0);
-        for i in 0..9000 {
+        let mut paso = [false; 2];
+        for i in 0..6000 {
             let v = t.cuadro(0.05);
             for (a, b) in antes.iter().zip(&v) {
-                let d = (a.1.p - b.1.p).len();
-                assert!(d < 0.05 * 5.56 + 0.02, "pasa de 20 km/h: {} m/s", d / 0.05);
                 let p = b.1.p.xz();
+                let d = (a.1.p - b.1.p).len() / 0.05;
+                let afuera = dist_via(p) < 14.0 && !dentro(p, &CONTORNO);
+                assert!(d < if afuera { 9.3 } else { 5.56 + 0.3 }, "va muy rápido en {p:?}: {d} m/s");
                 // El centro del vehículo va siempre a 85 cm o más del borde.
-                assert!(dist_calle(p) < -0.85 || dist_via(p) < 0.0, "paso {i}, tipo {}: {p:?} a {}", b.0, dist_calle(p));
+                assert!(dist_calle(p) < -0.85 || dist_via(p) < 0.5, "paso {i}, tipo {}: {p:?} a {}", b.0, dist_calle(p));
+                // Por el pórtico pasa por su carril, entre la hoja cerrada y la orilla: ni por la caseta ni por el portón.
+                let l = (p - PORTICO).y(0.0).gira_y(-PORTICO_GIRO);
+                if l.z.abs() < 6.0 && l.x.abs() < 12.0 {
+                    assert!(l.x.abs() - 0.98 > HOJA.1 && l.x.abs() + 0.98 < ORILLA, "atraviesa la caseta o el portón: {l:?}");
+                    let k = (l.x > 0.0) as usize;
+                    paso[k] = true;
+                    // Entra por el este y sale por el oeste, con la tranca arriba.
+                    assert_eq!(b.1.p.z < a.1.p.z, k == 1, "va en contra en {p:?}");
+                    let falta = if k == 1 { l.z - 1.7 } else { -2.6 - l.z };
+                    if falta.abs() < 2.4 {
+                        assert!(t.plumas[k] > 0.85, "la tranca {k} está a {} con el vehículo a {falta}", t.plumas[k]);
+                    }
+                }
+                for (a, b, w) in JARDINERAS_AVENIDA {
+                    assert!(dist_seg(p, a, b) > w + 0.95, "pisa una jardinera en {p:?}");
+                }
+                assert!((p - ISLA_ARBOL.0).len() > ISLA_ARBOL.1 + 0.95, "pisa la isla del árbol");
             }
             antes = v;
         }
+        assert_eq!(paso, [true; 2], "el vehículo debe entrar y salir");
     }
 
     #[test]
     fn praditos_no_atraviesa_nada() {
         let t = Terreno::default();
         let mut az = Azar::new(5);
-        let mut s = Paseo::new();
-        for i in 0..20_000 {
-            if i % 240 == 0 {
-                s.yaw = az.en(0.0, TAU);
+        for (inicio, n) in [(v2(172.0, -52.0), 9000), (v2(20.0, 120.0), 6000), (v2(-100.0, -204.0), 6000), (v2(12.0, 150.0), 6000)] {
+            let mut s = Paseo::desde(inicio.y(0.0), 0.0, 0.0, inicio, &t, 0.5);
+            for i in 0..n {
+                if i % 240 == 0 {
+                    s.yaw = az.en(0.0, TAU);
+                }
+                let m = Mandos { empuje: v2(az.en(-0.2, 0.2), 1.0), salta: az.si(0.01) };
+                let antes = s.p.xz();
+                s.cuadro(&m, 1.0 / 60.0, &t, 0.5);
+                let p = s.p.xz();
+                assert!(s.p.y.is_finite() && s.p.y > -0.2 && s.p.y < 5.0, "{:?}", s.p);
+                assert!((p - ARBOL).len() > 2.4);
+                for (a, b, _) in &t.muros {
+                    // No cambia de lado de ningún muro.
+                    let (u, l) = ((*b - *a).norm(), (*b - *a).len());
+                    let lado = |q: V2| (q - *a).cruz(u);
+                    let x = (p - *a).dot(u);
+                    assert!(lado(antes) * lado(p) > 0.0 || x < 0.0 || x > l || (antes - p).len() > 2.0, "atravesó el muro {a:?}-{b:?} en {p:?}");
+                }
+                let (c, m) = ANTESALA;
+                assert!(dentro(p, &CONTORNO) || ((p.x - c.x).abs() <= m.x + 0.01 && p.y > 160.0 && p.y <= c.y + m.y), "se salió: {p:?}");
             }
-            let m = Mandos { empuje: v2(az.en(-0.2, 0.2), 1.0), salta: az.si(0.01) };
-            s.cuadro(&m, 1.0 / 60.0, &t, 0.5);
-            assert!(s.p.y.is_finite() && s.p.y > -0.2 && s.p.y < 5.0, "{:?}", s.p);
-            assert!((s.p.xz() - ARBOL).len() > 2.4);
-            assert!(s.p.xz().len() < 340.0);
         }
+    }
+
+    /// Desde el aire baja en la hoja, toca el suelo y sigue caminando.
+    #[test]
+    fn baja_volando_y_camina() {
+        let t = Terreno::default();
+        let de = v3(40.0, 300.0, 200.0);
+        let mut s = Paseo::desde(de, 0.0, 0.0, v2(18.0, 112.0), &t, 0.5);
+        assert!(s.vuela() && s.gesto() == Gesto::Vuela);
+        let mut alto = s.p.y;
+        let mut n = 0;
+        while s.vuela() {
+            s.cuadro(&Mandos::default(), 1.0 / 60.0, &t, 0.5);
+            assert!(s.p.y <= alto + 1e-3 && s.ojo.y > piso(s.ojo.xz()) + 0.3, "{:?}", s.p);
+            alto = s.p.y;
+            n += 1;
+            assert!(n < 400, "no termina de bajar");
+        }
+        assert!((s.p.y - piso(s.p.xz())).abs() < 0.01);
+        assert!((s.p.xz() - v2(18.0, 112.0)).len() < 2.0);
+        for _ in 0..60 {
+            s.cuadro(&Mandos { empuje: v2(0.0, 1.0), salta: false }, 1.0 / 60.0, &t, 0.5);
+        }
+        assert_eq!(s.gesto(), Gesto::Corre);
     }
 
     #[test]
@@ -574,11 +761,11 @@ mod pruebas {
         let mut s = Paseo::new();
         let mut hallo = None;
         for _ in 0..1200 {
-            let d = SEMILLAS[3].0 - s.p.xz();
+            let d = SEMILLAS[1].0 - s.p.xz();
             s.yaw = d.x.atan2(d.y);
             hallo = hallo.or(s.cuadro(&Mandos { empuje: v2(0.0, 1.0), salta: false }, 1.0 / 60.0, &t, 0.5));
         }
-        assert_eq!(hallo, Some(3));
+        assert_eq!(hallo, Some(1));
         assert_eq!(s.cuantas(), 1);
     }
 

@@ -5,6 +5,7 @@ in vec2 vUV;
 flat in uvec4 vM;
 flat in vec3 vT;
 uniform sampler2D uRotulo;
+uniform sampler2D uLetreros;
 out vec4 o;
 
 void main() {
@@ -68,6 +69,20 @@ void main() {
     vec2 f = abs(fract(t) - .5) * vec2(.4, .2), w = vec2(.2, .1) - f;
     float junta = smoothstep(max(.012, px), 0., min(w.x, w.y)) * min(1., .03 / px);
     c *= (.86 + .24 * h12(floor(t))) * (1. - .30 * junta);
+    // Escurrimientos de lluvia desde el remate.
+    c *= 1. - .26 * smoothstep(.46, .78, ru(vec2(uv.x * .31, uv.y * .021)).b);
+  } else if (m == 20u) {               // ladrillo
+    vec2 t = vec2(uv.x / .24, uv.y / .078);
+    t.x += mod(floor(t.y), 2.) * .5;
+    vec2 f = abs(fract(t) - .5) * vec2(.24, .078), w = vec2(.12, .039) - f;
+    float junta = smoothstep(max(.006, px), 0., min(w.x, w.y)) * min(1., .012 / px);
+    c = mix(c * (.80 + .36 * h12(floor(t))), vec3(.33, .30, .26), junta * .55);
+  } else if (m == 16u) {               // letrero: fondo de la pieza y letras de la textura
+    float a = texture(uLetreros, uv).r, w = max(fwidth(a) * .9, .05);
+    c = mix(c, luz > .5 ? vec3(.86) : vec3(.020, .026, .034), smoothstep(.5 - w, .5 + w, a));
+  } else if (m == 19u) {               // césped de las jardineras
+    c *= .62 + .55 * ru(vP.xz * 2.3).r + .25 * ru(vP.xz * 6.1 + .4).g;
+    pasa = .25;
   } else if (m == 10u) {               // seto
     float a = ru(vP.xz * 1.3 + vP.y * .9).r, b = ru(vP.zy * 2.9 + vP.x).g;
     float s = a * .55 + b * .45;
