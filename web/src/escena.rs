@@ -8,7 +8,7 @@ use mundo::cielo::{Ambiente, Clima};
 use mundo::malla::*;
 use mundo::mates::*;
 use mundo::praditos::{self, Animacion, Gesto};
-use mundo::{letreros, lindero, paisaje, parque, portico, relieve, rotulo, texturas, trazado, vida};
+use mundo::{letreros, lindero, paisaje, parque, pelota, portico, relieve, rotulo, texturas, trazado, vida};
 use wasm_bindgen::prelude::*;
 use web_sys::{WebGlBuffer, WebGlFramebuffer, WebGlTexture};
 
@@ -29,12 +29,14 @@ pub struct Calidad {
     pub puntos: f32,
     /// Briznas de césped por lado de la rejilla.
     pub pasto: i32,
+    /// Capas de pelo de Praditos cuando está cerca.
+    pub pelo: usize,
 }
 
 impl Calidad {
-    pub const ALTA: Calidad = Calidad { hojas: 1.0, sombra: 2048, muestras: 4, mapa: 2048, puntos: 2.6, pasto: 200 };
-    pub const MEDIA: Calidad = Calidad { hojas: 0.6, sombra: 1536, muestras: 4, mapa: 2048, puntos: 1.3, pasto: 120 };
-    pub const BAJA: Calidad = Calidad { hojas: 0.38, sombra: 1024, muestras: 2, mapa: 1024, puntos: 0.75, pasto: 0 };
+    pub const ALTA: Calidad = Calidad { hojas: 1.0, sombra: 2048, muestras: 4, mapa: 2048, puntos: 2.6, pasto: 200, pelo: 14 };
+    pub const MEDIA: Calidad = Calidad { hojas: 0.6, sombra: 1536, muestras: 4, mapa: 2048, puntos: 1.3, pasto: 120, pelo: 9 };
+    pub const BAJA: Calidad = Calidad { hojas: 0.38, sombra: 1024, muestras: 2, mapa: 1024, puntos: 0.75, pasto: 0, pelo: 6 };
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,7 +80,7 @@ macro_rules! programas {
         impl Programas { fn todos(&self) -> Vec<&Programa> { vec![$(&self.$n),+] } }
     };
 }
-programas!(objeto, objeto_s, suelo, hoja, hoja_s, pasto, cielo, monte, titulo, hilo, tela, gota, luciernaga, mapa, alturas, alturas_h, baja, sube, rayos, fin);
+programas!(objeto, objeto_s, pelo, suelo, hoja, hoja_s, pasto, cielo, monte, titulo, hilo, tela, gota, luciernaga, mapa, alturas, alturas_h, baja, sube, rayos, fin);
 
 struct Sombra {
     tex: WebGlTexture,
@@ -158,14 +160,19 @@ pub struct Escena {
     autos: Vec<Dibujo>,
     peces: Option<Dibujo>,
     aves: Option<Dibujo>,
-    praditos: Vec<Dibujo>,
-    /// Sus piezas mientras se arma, cada una con su lugar, y cuántas tandas van.
-    piezas: (usize, Vec<(usize, Dibujo)>),
+    /// Praditos: cada pieza con la parte del cuerpo que sigue, si va a ras y si lleva capas de pelo.
+    praditos: Vec<(usize, bool, bool, Dibujo)>,
+    /// Cuántas tandas suyas van.
+    tandas: usize,
+    /// Cuántas capas de pelo se dibujan en este cuadro.
+    capas: usize,
     anima: Animacion,
     /// Cuánto se dobla la cola en este cuadro.
     cola: [f32; 2],
     hoja_vuelo: Option<Dibujo>,
     semilla: Option<Dibujo>,
+    balon: Option<Dibujo>,
+    papel: Option<Dibujo>,
     muestras: Option<Muestras>,
     hdr: Option<Lienzo>,
     cadena: Vec<Lienzo>,
@@ -189,7 +196,9 @@ pub struct Escena {
     pub cardumen: Vec<Copia16>,
     pub bandada: Vec<Copia16>,
     pub semillas: Vec<Copia16>,
-    /// Para medir: 1 sombras, 2 hojas en sombra, 4 objetos, 8 suelo, 16 césped, 32 hojas, 64 cielo, 128 cables, 256 montes.
+    pub pelota: Option<Copia16>,
+    pub confeti: Vec<Copia16>,
+    /// Para medir: 1 sombras, 2 hojas en sombra, 4 objetos, 8 suelo, 16 césped, 32 hojas, 64 cielo, 128 cables, 256 montes, 512 pelo.
     pub omite: u32,
 }
 
@@ -306,6 +315,7 @@ impl Escena {
         let p = Programas {
             objeto: Programa::new(&gl, "objeto", &vo, &[c, l, glsl!("objeto.frag")]),
             objeto_s: Programa::new(&gl, "objeto_s", &vo, &[c, glsl!("sombra.frag")]),
+            pelo: Programa::new(&gl, "pelo", &[c, "#define VERTICE\n", l, glsl!("pelo.vert")], &[c, l, glsl!("pelo.frag")]),
             suelo: Programa::new(&gl, "suelo", &[c, glsl!("suelo.vert")], &[c, l, pl, glsl!("cesped.glsl"), glsl!("suelo.frag")]),
             hoja: Programa::new(&gl, "hoja", &vl, &[c, glsl!("hoja.frag")]),
             hoja_s: Programa::new(&gl, "hoja_s", &vh, &[c, glsl!("sombra_hoja.frag")]),
@@ -351,11 +361,14 @@ impl Escena {
             peces: None,
             aves: None,
             praditos: Vec::new(),
-            piezas: (0, Vec::new()),
+            tandas: 0,
+            capas: 0,
             anima: Animacion::default(),
             cola: [0.0; 2],
             hoja_vuelo: None,
             semilla: None,
+            balon: None,
+            papel: None,
             muestras: None,
             hdr: None,
             cadena: Vec::new(),
@@ -377,6 +390,8 @@ impl Escena {
             cardumen: Vec::new(),
             bandada: Vec::new(),
             semillas: Vec::new(),
+            pelota: None,
+            confeti: Vec::new(),
             omite: 0,
         })
     }
@@ -607,17 +622,18 @@ impl Escena {
 
     fn paso_praditos(&mut self) {
         let una = [copia(&M4::ID, [1.0; 3], 0.0)];
-        let m = praditos::tanda(self.piezas.0, if self.calidad.hojas > 0.5 { 1.0 } else { 0.7 });
-        self.piezas.1.extend(m.iter().map(|(i, p)| (*i, sube_malla(&self.gl, p, &una))));
-        self.piezas.0 += 1;
-        if self.piezas.0 < praditos::TANDAS {
+        for p in praditos::tanda(self.tandas, if self.calidad.hojas > 0.5 { 1.0 } else { 0.7 }) {
+            let copias = vec![una[0]; if p.pelo { self.calidad.pelo + 1 } else { 1 }];
+            self.praditos.push((p.parte, p.piel, p.pelo, sube_malla(&self.gl, &p.m, &copias)));
+        }
+        self.tandas += 1;
+        if self.tandas < praditos::TANDAS {
             return;
         }
-        let mut v = std::mem::take(&mut self.piezas.1);
-        v.sort_by_key(|p| p.0);
-        self.praditos = v.into_iter().map(|p| p.1).collect();
         self.hoja_vuelo = Some(sube_malla(&self.gl, &vida::paracaidas(), &una));
         self.semilla = Some(sube_malla(&self.gl, &vida::semilla(), &[una[0]; 7]));
+        self.balon = Some(sube_malla(&self.gl, &pelota::balon(), &una));
+        self.papel = Some(sube_malla(&self.gl, &pelota::papel(), &[una[0]; pelota::PAPELES]));
     }
 
     /// Mapa del suelo: distancias, luz de los postes y sombra de contacto. Se dibuja una vez en la tarjeta.
@@ -800,8 +816,8 @@ impl Escena {
         M4::orto(radio, radio, -fondo, fondo) * v
     }
 
-    /// Lo que se mueve por su cuenta: vehículos, plumas, Praditos, peces y aves.
-    fn pinta_vivos(&self, p: &Programa, pl: &[[f32; 4]; 6]) {
+    /// Lo que se mueve por su cuenta: vehículos, plumas, semillas, peces y aves.
+    fn pinta_vivos(&self, p: &Programa) {
         let gl = &self.gl;
         for (d, c) in self.autos.iter().zip(&self.en_marcha) {
             if !c.is_empty() {
@@ -811,22 +827,17 @@ impl Escena {
         if let Some(d) = &self.plumas {
             d.pinta(gl);
         }
-        if self.actor.as_ref().is_some_and(|a| toca(pl, a.p + v3(0.0, 0.5, 0.0), 1.2 * a.tam)) {
-            for (i, d) in self.praditos.iter().enumerate() {
-                if i == praditos::COLA {
-                    p.v4(gl, "uOpc", [0.0, self.cola[0], self.cola[1], 0.0]);
-                }
-                d.pinta(gl);
-                if i == praditos::COLA {
-                    p.v4(gl, "uOpc", [0.0; 4]);
-                }
-            }
-        }
         if let Some(d) = self.hoja_vuelo.as_ref().filter(|_| self.actor.is_some_and(|a| a.gesto == Gesto::Vuela)) {
             d.pinta(gl);
         }
         if let Some(d) = self.semilla.as_ref().filter(|_| !self.semillas.is_empty()) {
             d.pinta_n(gl, self.semillas.len() as i32);
+        }
+        if let Some(d) = self.balon.as_ref().filter(|_| self.pelota.is_some()) {
+            d.pinta(gl);
+        }
+        if let Some(d) = self.papel.as_ref().filter(|_| !self.confeti.is_empty()) {
+            d.pinta_n(gl, self.confeti.len() as i32);
         }
         if let Some(d) = self.peces.as_ref().filter(|_| !self.cardumen.is_empty()) {
             d.pinta_n(gl, self.cardumen.len() as i32);
@@ -836,6 +847,30 @@ impl Escena {
             d.pinta_n(gl, self.bandada.len() as i32);
             p.v4(gl, "uOpc", [0.0; 4]);
         }
+    }
+
+    /// Praditos, con sus capas de pelo o sin ellas (para la sombra basta la piel).
+    fn pinta_praditos(&self, p: &Programa, pl: &[[f32; 4]; 6], capas: usize) {
+        let gl = &self.gl;
+        if !self.actor.is_some_and(|a| toca(pl, a.p + v3(0.0, 0.5, 0.0), 1.2 * a.tam)) {
+            return;
+        }
+        for (parte, piel, pelo, d) in &self.praditos {
+            let n = *piel as usize + if *pelo { capas } else { 0 };
+            if n > 0 {
+                let c = if *parte == praditos::COLA { self.cola } else { [0.0; 2] };
+                p.v4(gl, "uOpc", [0.0, c[0], c[1], 0.0]);
+                d.pinta_n(gl, n as i32);
+            }
+        }
+        p.v4(gl, "uOpc", [0.0; 4]);
+    }
+
+    /// Cuántas capas de pelo valen la pena según cuántos puntos mide un metro de Praditos en la pantalla.
+    fn cuantas_capas(&self, cam: &Camara) -> usize {
+        let Some(a) = self.actor else { return 0 };
+        let metro = self.alto as f32 / (2.0 * (a.p + v3(0.0, 0.6, 0.0) - cam.ojo).len().max(0.3) * (cam.fov * 0.5).tan());
+        (self.calidad.pelo as f32 * suave(18.0, 260.0, metro)).round() as usize
     }
 
     pub fn cuadro(&mut self, mo: &Momento) {
@@ -862,7 +897,7 @@ impl Escena {
         // La grande solo se repite cuando el sol se mueve; la cercana, un cuadro sí y otro no.
         let res = self.sombra.res as f32;
         let gira = |i: usize| self.sombra.dir[i].dot(a.luz_dir) < 0.999_998;
-        let vivo = self.actor.is_some_and(|a| matches!(a.gesto, Gesto::Corre | Gesto::Salta));
+        let vivo = self.actor.is_some_and(|a| matches!(a.gesto, Gesto::Corre | Gesto::Salta | Gesto::Celebra));
         let hace_lejos = gira(1) || (mo.avance - self.sombra.avance).abs() > 0.004;
         let hace_cerca = vivo || self.cuadros % 2 == 1 || self.sombra.dir[0].dot(a.luz_dir) < 0.999;
         let dist = (cam.mira - cam.ojo).len();
@@ -916,8 +951,12 @@ impl Escena {
             let base = M4::coloca(a.p, a.giro, a.tam);
             let (partes, cola) = self.anima.cuadro(a.gesto, mo.t, mo.dt, a.paso, a.fuerza, a.giro);
             self.cola = cola;
-            for (d, m) in self.praditos.iter().zip(partes) {
-                d.mueve(&gl, &[copia(&(base * m), [1.0; 3], 0.0)]);
+            self.capas = if om & 512 > 0 { 0 } else { self.cuantas_capas(cam) };
+            for (parte, piel, pelo, d) in &self.praditos {
+                let m = base * partes[*parte];
+                let n = if *pelo { self.capas } else { 0 };
+                let copias: Vec<Copia16> = (!*piel as usize..=n).map(|i| copia(&m, [i as f32 / n.max(1) as f32, 0.0, 0.0], 0.0)).collect();
+                d.mueve(&gl, &copias);
             }
             if let Some(d) = self.hoja_vuelo.as_ref().filter(|_| a.gesto == Gesto::Vuela) {
                 let m = base * M4::gira(v3(1.0, 0.0, 0.0), 0.06 * (mo.t * 1.1).sin() - 0.08) * M4::gira(v3(0.0, 0.0, 1.0), 0.10 * (mo.t * 0.9).sin());
@@ -926,6 +965,12 @@ impl Escena {
         }
         if let Some(d) = self.semilla.as_ref().filter(|_| !self.semillas.is_empty()) {
             d.mueve(&gl, &self.semillas[..self.semillas.len().min(7)]);
+        }
+        if let (Some(d), Some(c)) = (&self.balon, &self.pelota) {
+            d.mueve(&gl, std::slice::from_ref(c));
+        }
+        if let Some(d) = self.papel.as_ref().filter(|_| !self.confeti.is_empty()) {
+            d.mueve(&gl, &self.confeti[..self.confeti.len().min(pelota::PAPELES)]);
         }
         for (d, c) in self.autos.iter().zip(&self.en_marcha) {
             if !c.is_empty() {
@@ -977,7 +1022,8 @@ impl Escena {
                 o.pinta(&gl);
             }
             if c == 0 {
-                self.pinta_vivos(p, &pl);
+                self.pinta_vivos(p);
+                self.pinta_praditos(p, &pl, 0);
             }
             for g in &self.grupos {
                 if let Some(t) = &g.tronco {
@@ -1016,7 +1062,7 @@ impl Escena {
         for o in self.objetos.iter().filter(|o| om & 4 == 0 && toca(&pl, o.centro, o.radio)) {
             o.pinta(&gl);
         }
-        self.pinta_vivos(p, &pl);
+        self.pinta_vivos(p);
         gl.enable(Gl::CULL_FACE);
         for g in &self.grupos {
             if let Some(t) = &g.tronco {
@@ -1043,6 +1089,11 @@ impl Escena {
         if varias {
             gl.enable(Gl::SAMPLE_ALPHA_TO_COVERAGE);
         }
+        let p = &self.p.pelo;
+        p.usa(&gl);
+        p.m4(&gl, "uProy", &vp.0);
+        p.v4(&gl, "uPelo", [self.capas as f32 / self.calidad.pelo as f32, if varias { 1.0 } else { 0.0 }, 0.0, 0.0]);
+        self.pinta_praditos(p, &pl, self.capas);
         let p = &self.p.hoja;
         p.usa(&gl);
         p.m4(&gl, "uProy", &vp.0);

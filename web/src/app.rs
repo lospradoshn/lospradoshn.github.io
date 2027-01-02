@@ -8,6 +8,7 @@ use crate::postal;
 use crate::sonido::Sonido;
 use mundo::cielo::{self, Clima};
 use mundo::mates::*;
+use mundo::pelota::{Confeti, Pelota, Suceso};
 use mundo::praditos::{ALTO, Gesto};
 use mundo::tomas::{self, TOMAS};
 use mundo::vida::{self, Cardumen, Mandos, Paseo, SEMILLAS, Terreno, Trafico, piso};
@@ -87,6 +88,8 @@ pub struct App {
     pub avance_meta: f32,
     trafico: Trafico,
     pub cardumen: Option<Cardumen>,
+    pelota: Pelota,
+    confeti: Option<Confeti>,
     pub paseo: Option<Paseo>,
     terreno: Option<Terreno>,
     /// Teclas: 1 adelante, 2 atrás, 4 izquierda, 8 derecha.
@@ -118,6 +121,7 @@ pub struct App {
     /// Para pruebas y capturas: cámara fija o toma fija.
     pub fija: Option<Camara>,
     pub p_fijo: Option<f32>,
+    pub posa: Option<(Option<Gesto>, f32)>,
 }
 
 /// 13.5 → "1:30 p. m."
@@ -181,6 +185,8 @@ impl App {
             avance_meta: 0.52,
             trafico: Trafico::default(),
             cardumen: None,
+            pelota: Pelota::default(),
+            confeti: None,
             paseo: None,
             terreno: None,
             teclas: 0,
@@ -203,6 +209,7 @@ impl App {
             toque: 0.0,
             fija: None,
             p_fijo: None,
+            posa: None,
         };
         a.mide();
         a.p = a.p_meta();
@@ -360,6 +367,7 @@ impl App {
             }
             None => Paseo::new(),
         });
+        self.pelota = Pelota::default();
         self.encima = false;
         clase(&self.partes.cuerpo, "toca", false);
         self.teclas = 0;
@@ -558,7 +566,9 @@ impl App {
             p.y += 0.35 * (self.t * 0.8).sin();
             p.x += 0.4 * (self.t * 0.5).sin();
         }
-        Actor { p, giro: a.giro.unwrap_or(hacia.x.atan2(hacia.z) + if gesto == Gesto::Vuela { 0.5 } else { 0.0 }), gesto, paso: 0.0, fuerza: 1.0, tam: 1.0 }
+        let (posa, gira) = self.posa.unwrap_or_default();
+        gesto = posa.unwrap_or(gesto);
+        Actor { p, giro: gira + a.giro.unwrap_or(hacia.x.atan2(hacia.z) + if gesto == Gesto::Vuela { 0.5 } else { 0.0 }), gesto, paso: 0.0, fuerza: 1.0, tam: 1.0 }
     }
 
     fn e_noche(&self) -> f32 {
@@ -628,6 +638,8 @@ impl App {
             }
         }
 
+        self.juega(dt);
+
         let mut cam = match (&self.fija, &self.paseo) {
             (Some(c), _) => *c,
             (None, Some(p)) => {
@@ -696,6 +708,43 @@ impl App {
         let titulo = self.titulo();
         self.e.cuadro(&Momento { cam: &cam, luz: &luz, clima: &self.clima, t: self.t, dt, avance: self.avance, titulo });
         self.pagina(ahora, &cam);
+    }
+
+    /// La pelota de la cancha y lo que pasa cuando entra.
+    fn juega(&mut self, dt: f32) {
+        let pasa = match (&self.paseo, &self.terreno) {
+            (Some(p), Some(t)) if !p.vuela() => self.pelota.cuadro(dt, p.p, p.vel, t, self.avance),
+            _ => Suceso::Nada,
+        };
+        if let Some(s) = &self.sonido {
+            match pasa {
+                Suceso::Patada(f) => s.patada(f),
+                Suceso::Poste => s.poste(),
+                Suceso::Gol(_) => s.gol(),
+                Suceso::Nada => {}
+            }
+        }
+        if let Suceso::Gol(i) = pasa {
+            self.confeti = Some(Confeti::new(i, self.pelota.goles as u64));
+            if let Some(p) = &mut self.paseo {
+                p.gol();
+            }
+            match self.pelota.goles {
+                1 => self.avisa("¡Goooool de Praditos!"),
+                2 => self.avisa("¡Otro golazo! Uno más y es triplete."),
+                3 => self.avisa("¡Triplete de Praditos! Se ganó la pelota de oro."),
+                n => self.avisa(&format!("¡Gol! Ya van {n}.")),
+            }
+        }
+        let (m, tinte) = self.pelota.copia();
+        self.e.pelota = Some(copia(&m, tinte, 0.0));
+        self.e.confeti.clear();
+        if let Some(c) = &mut self.confeti {
+            self.e.confeti.extend(c.cuadro(dt).iter().map(|(m, k)| copia(m, *k, 0.0)));
+            if c.termino() {
+                self.confeti = None;
+            }
+        }
     }
 
     /// El rótulo del paisaje ocupa el lugar que la página le reserva.

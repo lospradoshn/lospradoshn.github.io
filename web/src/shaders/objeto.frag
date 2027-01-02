@@ -13,11 +13,11 @@ void main() {
   vec3 N = normalize(vN), V = normalize(uOjo.xyz - vP), L = uLuz.xyz;
   if (!gl_FrontFacing) N = -N;
   vec3 c = lin(vC.rgb);
-  float rug = max(vC.a, .02), luz = float(vM.z) / 255., ao = float(vM.w) / 255.;
+  float rug = vC.a, luz = float(vM.z) / 255., ao = float(vM.w) / 255.;
   float f0 = .035, refl = 0., pasa = 0.;
   vec3 emite = vec3(0.);
   uint m = vM.x;
-  if (m != 11u) rug = max(rug, .04);
+  rug = max(rug, .04);
   float px = max(length(fwidth(vUV)), 1e-4);
   vec2 uv = vUV;
   vec3 g = ru(uv * .173 + vP.xz * .013).rgb;
@@ -88,27 +88,9 @@ void main() {
     c *= .50 + .95 * s;
     N = normalize(N + (vec3(a, b, fract(a * 7.3)) - .5) * 1.1);
     pasa = .35;
-  } else if (m == 11u) {               // pelo de Praditos
-    if (rug < .3) {                    // ojos: húmedos y con brillo propio
-      vec3 q = reflect(-V, N);
-      float fr = fresnel(N, V, .05);
-      if (rug > .042 && luz < .5) {
-        float a = vUV.x, w = max(fwidth(a), .012);
-        vec3 iris = mix(vec3(.085, .030, .010), vec3(.36, .150, .042), smoothstep(.25, -.75, vUV.y + .2));
-        iris *= .8 + .35 * ru(vec2(vP.x * 9., a * .3)).r;
-        c = mix(c, vec3(.030, .013, .008), smoothstep(.74 + w, .74 - w, a));
-        c = mix(c, iris, smoothstep(.68 + w, .68 - w, a));
-        c = mix(c, vec3(.006), smoothstep(.41 + w, .41 - w, a));
-      }
-      o = vec4(conNiebla(c * (uLuzC.rgb * .30 * sat(dot(N, L) * .6 + .5) + ambiente(N) * .9 + luz * .35 + .04) + cieloBase(normalize(vec3(q.x, abs(q.y), q.z))) * fr * .5 + uLuzC.rgb * ggx(N, V, L, .12, .05) * .6, vP), 1.);
-      return;
-    }
-    float a = ru(vec2(vP.x * 5.1 + vP.z * 4.3, vP.y * 1.9)).r, b = ru(vec2(vP.z * 11. - vP.x * 9., vP.y * 4.3)).g;
-    c *= .82 + .22 * a + .16 * b;
-    N = normalize(N + (vec3(a, b, fract(a * 5.7)) - .5) * .34);
-    pasa = .45;
-    // De noche, una luz tenue propia para que Praditos no se pierda. Borde encendido, como el pelo a contraluz.
-    emite = c * vec3(.105, .088, .066) * NOCHE * (.6 + .4 * N.y) + c * (uCielo.rgb * .55 + uLuzC.rgb * .22 * sat(dot(-V, L) * .5 + .6)) * pow(1. - sat(dot(N, V)), 3.);
+  } else if (m == 11u) {               // tallos y cáscaras (Praditos tiene su propio sombreador)
+    c *= .85 + .3 * ru(vec2(uv.x * 2.1, uv.y * .7)).r;
+    pasa = .3;
   } else if (m == 12u) {               // luminaria
     o = vec4(conNiebla(c * luz * (NOCHE * 7.5 + .5), vP), 1.);
     return;

@@ -481,6 +481,11 @@ fn torrecita(m: &mut Malla, p: V2, giro: f32, h: f32, postes: Pinta, techo: [Pin
     });
 }
 
+/// Grueso de las cadenas de un columpio, y cuánto sale el asiento hacia cada lado al mecerse.
+const CADENA: f32 = 0.014;
+#[cfg(test)]
+const VUELO: f32 = 1.5;
+
 /// Columpio de dos asientos: en cada punta un arco de tubo doblado, unidos por la barra.
 fn columpio(o: &mut Piezas, p: V2, giro: f32, arcos: Pinta, barra: Pinta) {
     o.en(M4::coloca(suelo(p), giro, 1.0), |o| {
@@ -494,7 +499,7 @@ fn columpio(o: &mut Piezas, p: V2, giro: f32, arcos: Pinta, barra: Pinta) {
         o.m.cilindro(v3(-w, h, 0.0), v3(w, h, 0.0), 0.055, 0.055, 7, barra);
         for x in [-0.62f32, 0.62] {
             for dx in [-0.21f32, 0.21] {
-                o.hilo(v3(x + dx, h, 0.0), v3(x + dx, 0.56, 0.0), 0.014, 0.55);
+                o.hilo(v3(x + dx, h, 0.0), v3(x + dx, 0.56, 0.0), CADENA, 0.55);
             }
             o.m.caja(v3(x - 0.25, 0.52, -0.11), v3(x + 0.25, 0.57, 0.11), NEGRO);
         }
@@ -569,15 +574,29 @@ fn pinatero(m: &mut Malla, p: V2, giro: f32) {
     });
 }
 
+/// Las dos porterías de la cancha: dónde están y hacia dónde miran.
+pub const PORTERIAS: [(V2, V2); 2] = [(v2(212.6, -46.0), v2(0.339, -0.941)), (v2(232.4, -100.6), v2(-0.339, 0.941))];
+
+/// Los tubos de una portería en su propio marco, con z hacia la cancha: puntas y radio.
+pub fn tubos_de_porteria() -> [(V3, V3, f32); 8] {
+    let p = |x: f32, y: f32, z: f32| v3(x, y, z);
+    [
+        (p(-1.5, 0.0, 0.0), p(-1.5, 2.0, 0.0), 0.05),
+        (p(1.5, 0.0, 0.0), p(1.5, 2.0, 0.0), 0.05),
+        (p(-1.5, 2.0, 0.0), p(1.5, 2.0, 0.0), 0.05),
+        (p(-1.5, 0.05, -0.9), p(-1.5, 2.0, 0.0), 0.03),
+        (p(1.5, 0.05, -0.9), p(1.5, 2.0, 0.0), 0.03),
+        (p(-1.5, 0.05, -0.9), p(-1.5, 0.05, 0.0), 0.03),
+        (p(1.5, 0.05, -0.9), p(1.5, 0.05, 0.0), 0.03),
+        (p(-1.5, 0.05, -0.9), p(1.5, 0.05, -0.9), 0.03),
+    ]
+}
+
 fn porteria(m: &mut Malla, p: V2, giro: f32) {
     m.en(M4::coloca(suelo(p), giro, 1.0), |m| {
-        for x in [-1.5f32, 1.5] {
-            m.cilindro(v3(x, 0.0, 0.0), v3(x, 2.0, 0.0), 0.05, 0.05, 8, BLANCO);
-            m.cilindro(v3(x, 0.05, -0.9), v3(x, 2.0, 0.0), 0.03, 0.03, 6, BLANCO);
-            m.cilindro(v3(x, 0.05, -0.9), v3(x, 0.05, 0.0), 0.03, 0.03, 6, BLANCO);
+        for (a, b, r) in tubos_de_porteria() {
+            m.cilindro(a, b, r, r, if r > 0.04 { 8 } else { 6 }, BLANCO);
         }
-        m.cilindro(v3(-1.5, 2.0, 0.0), v3(1.5, 2.0, 0.0), 0.05, 0.05, 8, BLANCO);
-        m.cilindro(v3(-1.5, 0.05, -0.9), v3(1.5, 0.05, -0.9), 0.03, 0.03, 6, BLANCO);
     });
 }
 
@@ -756,9 +775,9 @@ pub fn areas() -> Vec<Piezas> {
 
     // Cancha de césped y la jardinera redonda de la esquina.
     let mut o = Piezas::new();
-    let eje = v2(-0.339, 0.941);
-    porteria(&mut o.m, v2(212.6, -46.0), mira(-eje));
-    porteria(&mut o.m, v2(232.4, -100.6), mira(eje));
+    for (p, d) in PORTERIAS {
+        porteria(&mut o.m, p, mira(d));
+    }
     jardinera(&mut o.m, JARDINERA, 4.6, CONCRETO.tono(1.12), 0.42);
     v.push(o);
 
@@ -804,7 +823,8 @@ pub fn areas() -> Vec<Piezas> {
 
     // Esquina del medio.
     let mut o = Piezas::new();
-    columpio(&mut o, v2(15.0, 14.4), 0.7, AZUL, AZUL);
+    // Paralelo al murito, con espacio para mecerse.
+    columpio(&mut o, v2(19.6, 19.7), -0.6, AZUL, AZUL);
     columpio(&mut o, v2(20.2, 24.4), 0.5, ROJO, AZUL);
     for (p, d) in [(v2(11.0, 24.0), v2(1.0, 0.2)), (v2(10.9, 18.2), v2(1.0, 0.1)), (v2(16.8, 18.0), v2(-1.0, 0.1)), (v2(16.9, 28.6), v2(-0.6, 1.0))] {
         banqueta(&mut o.m, p, mira(d));
@@ -895,6 +915,10 @@ pub fn obstaculos() -> Vec<(V2, f32)> {
     v.push((v2(-159.6, -48.6), 1.0));
     for (x, z) in [(-1.55f32, -1.55f32), (1.55, -1.55), (-1.55, 1.55), (1.55, 1.55)] {
         v.push((v2(-166.4, -18.4) + v2(x, z), 0.25));
+    }
+    // Los postes de las porterías, más delgados que el tubo: así la pelota pega primero en el tubo, que es el que suena.
+    for (p, d) in PORTERIAS {
+        v.extend([-1.5f32, 1.5].map(|x| (p + d.perp() * x, 0.02)));
     }
     v
 }
@@ -1071,7 +1095,7 @@ pub fn arbustos() -> (Vec<Copia>, Vec<Copia>) {
             }
         }
     }
-    for p in [v2(13.6, 33.0), v2(16.7, 26.2), v2(12.2, 21.8), v2(17.4, 21.4), v2(17.6, 121.6), v2(-152.6, -35.4), v2(-154.6, 2.4), v2(205.4, -72.6), v2(180.0, -67.6)] {
+    for p in [v2(13.6, 33.0), v2(16.7, 26.2), v2(12.2, 21.8), v2(23.8, 21.9), v2(17.6, 121.6), v2(-152.6, -35.4), v2(-154.6, 2.4), v2(205.4, -72.6), v2(180.0, -67.6)] {
         for _ in 0..3 {
             let q = p + v2(az.en(-0.5, 0.5), az.en(-0.5, 0.5));
             let e = az.en(0.6, 1.0);
@@ -1306,5 +1330,46 @@ mod pruebas {
             }
         }
         assert!(estorban.is_empty(), "sobre un sendero: {estorban:?}");
+    }
+
+    /// Nada de los parques atraviesa un murito ni el muro, y los columpios se mecen sin topar con paredes ni matas.
+    #[test]
+    fn nada_atraviesa_los_muritos() {
+        let n = CONTORNO.len();
+        let mut muros: Vec<(V2, V2)> = (0..n).filter(|i| *i != HUECO).map(|i| (CONTORNO[i], CONTORNO[(i + 1) % n])).collect();
+        muros.extend(lindero::bardas().iter().flat_map(|(p, _)| p.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()));
+        let cruza = |p: V2, q: V2| muros.iter().any(|(a, b)| (*b - *a).cruz(p - *a) * (*b - *a).cruz(q - *a) < 0.0 && (q - p).cruz(*a - p) * (q - p).cruz(*b - p) < 0.0);
+        let mut mal: Vec<(usize, V2)> = Vec::new();
+        let mut anota = |i: usize, p: V2| {
+            if mal.iter().all(|(j, q)| i != *j || (*q - p).len() > 3.0) {
+                mal.push((i, p));
+            }
+        };
+        // Lo que crece: centro y medio ancho.
+        let verdes: Vec<(V2, f32)> = arbustos().0.iter().map(|c| (c.p.xz(), c.tam * 0.5)).chain(crate::paisaje::siembra().iter().map(|c| (c.p.xz(), 0.3))).collect();
+        let (mut todas, mut columpios) = (areas(), 0);
+        // En la última van los propios muritos.
+        todas.pop();
+        for (i, o) in todas.iter().enumerate() {
+            for t in o.m.i.chunks(3) {
+                let p = [0, 1, 2].map(|k| v2(o.m.v[t[k] as usize].p[0], o.m.v[t[k] as usize].p[2]));
+                if (0..3).any(|k| cruza(p[k], p[(k + 1) % 3]) || muros.iter().any(|(a, b)| dist_seg(p[k], *a, *b) < 0.12)) {
+                    anota(i, p[0]);
+                }
+            }
+            // Las cuatro cadenas de cada columpio, de punta a punta.
+            let cadenas: Vec<V2> = o.hilos.iter().filter(|h| h.ancho == CADENA).map(|h| v2(h.b[0], h.b[2])).collect();
+            for c in cadenas.chunks(4) {
+                columpios += 1;
+                let vuelo = (c[3] - c[0]).norm().perp() * VUELO;
+                for p in c {
+                    if cruza(*p - vuelo, *p + vuelo) || verdes.iter().any(|(q, r)| dist_seg(*q, *p - vuelo, *p + vuelo) < *r) {
+                        anota(i, *p);
+                    }
+                }
+            }
+        }
+        assert_eq!(columpios, 17);
+        assert!(mal.is_empty(), "atraviesa un murito o no tiene espacio: {mal:?}");
     }
 }

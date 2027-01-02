@@ -34,7 +34,8 @@ void main() {
     p.xz += uViento.xy * uViento.z * p.y * p.y * (.6 + .4 * sin(TIEMPO * 1.7 + f)) * .0035;
   }
   if (uOpc.w > 0. && aUV.y == 7.) p.y += abs(p.z) * sin(TIEMPO * 7.5 + iA.w * .7) * .55 * (.4 + abs(p.z));
-  if (aM.x == 11u && aUV.y > 8.) p.xz += uOpc.yz * aUV.x * aUV.x;
+  float s = sat(aP.y / .75);
+  if (aM.x == 11u) p.xz += uOpc.yz * s * s;
   vec4 q = vec4(p, 1.);
   vP = vec3(dot(iA, q), dot(iB, q), dot(iC, q));
   vN = vec3(dot(iA.xyz, aN.xyz), dot(iB.xyz, aN.xyz), dot(iC.xyz, aN.xyz));

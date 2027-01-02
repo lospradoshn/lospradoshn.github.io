@@ -50,7 +50,8 @@ Para enseñar una vista exacta sirve la dirección: `/?hora=18.1&clima=1&toma=4`
 | Árboles, hojas secas y bombillos del árbol grande | `mundo/src/arboles.rs` |
 | Casas | `mundo/src/casas.rs` |
 | Por dónde van los vehículos y el paseo | `mundo/src/vida.rs` |
-| Praditos | `mundo/src/praditos.rs` |
+| Praditos | `mundo/src/praditos.rs`, y su pelo en `web/src/shaders/pelo.vert` y `pelo.frag` |
+| La pelota de la cancha | `mundo/src/pelota.rs` |
 | Luz según la hora y el clima | `mundo/src/cielo.rs` |
 | Letra de los títulos y logotipo | `mundo/src/letra.rs`, `mundo/src/rotulo.rs` |
 | Dibujo en el navegador | `web/src/` |
@@ -71,7 +72,7 @@ El sitio no usa cookies ni guarda datos de quien lo visita.
 cargo test
 ```
 
-Revisan, entre otras cosas, que ninguna casa invada la calle ni toque el muro, que haya lotes contra el muro por los cuatro lados, que cada calle se una a la otra en una sola línea, que las rampas sigan el bordillo, que los senderos midan lo mismo de punta a punta y nada los estorbe, que la cadena encierre todo el parqueo del parque principal, que los vehículos pasen por su carril (y no por la caseta) a menos de 20 km/h y con la tranca arriba, que la cola de Praditos no le atraviese la cabeza y que el sol salga a la hora correcta.
+Revisan, entre otras cosas, que ninguna casa invada la calle, toque el muro ni pase de dos plantas, que ningún juego atraviese un murito y los columpios tengan espacio para mecerse, que haya lotes contra el muro por los cuatro lados, que cada calle se una a la otra en una sola línea, que las rampas sigan el bordillo, que los senderos midan lo mismo de punta a punta y nada los estorbe, que la cadena encierre todo el parqueo del parque principal, que los vehículos pasen por su carril (y no por la caseta) a menos de 20 km/h y con la tranca arriba, que la cola de Praditos no le atraviese la cabeza, que la pelota no se salga del muro y que el sol salga a la hora correcta.
 
 Hay tres cuentas que se repiten en Rust y en los sombreadores, y deben cambiarse juntas: la altura del suelo (`trazado::altura` y `cesped.glsl`), la distancia a la orilla de la calle (`trazado::Orilla` y `mapa.frag`) y la distancia a los senderos (`trazado::dist_sendero` y `plano.glsl`).
 

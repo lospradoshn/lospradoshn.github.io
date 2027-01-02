@@ -195,6 +195,10 @@ fn direccion(a: &mut App) -> u32 {
         });
     }
     a.p_fijo = num("toma");
+    // Praditos en un gesto y girado, para revisarlo por todos lados.
+    if num("gesto").or(num("gira")).is_some() {
+        a.posa = Some((num("gesto").and_then(|g| mundo::praditos::GESTOS.get(g as usize).copied()), num("gira").unwrap_or(0.0)));
+    }
     if let Some(k) = num("escala") {
         a.escala_fija(k.clamp(0.2, 2.0));
     }
@@ -207,9 +211,16 @@ fn direccion(a: &mut App) -> u32 {
     if medir > 0 {
         mide(a, medir, &q.get("omite").unwrap_or_default());
     }
-    if num("paseo").is_some() {
-        luego(300, || {
-            con(|a| a.empieza_paseo());
+    // ?paseo=1 empieza donde está Praditos; ?paseo=x,z,rumbo, en ese punto.
+    let sale: Vec<f32> = q.get("paseo").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+    if !sale.is_empty() {
+        luego(300, move || {
+            con(|a| {
+                a.empieza_paseo();
+                if let ([x, z, g], Some(p)) = (&sale[..], &mut a.paseo) {
+                    (p.p, p.yaw, p.giro) = (v2(*x, *z).y(mundo::vida::piso(v2(*x, *z))), *g, *g);
+                }
+            });
         });
     }
     fijo

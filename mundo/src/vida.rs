@@ -231,6 +231,8 @@ pub struct Paseo {
     libre: f32,
     /// Bajada en la hoja, cuando el paseo empieza desde el aire.
     baja: Option<Bajada>,
+    /// Segundos que le quedan de festejar.
+    festeja: f32,
 }
 
 /// De dónde a dónde baja y cuánto va del camino, de 0 a 1.
@@ -274,6 +276,7 @@ impl Paseo {
             lejos_meta: 1.0,
             libre: 1.0,
             baja: None,
+            festeja: 0.0,
         };
         s.camara(1.0, 1.6);
         s
@@ -331,6 +334,11 @@ impl Paseo {
         self.rapidez = 0.0;
         self.camara(1.0 - (-dt * 9.0).exp(), mezcla(2.2, 1.0, suave(0.5, 1.0, t)));
         true
+    }
+
+    /// Metió gol: brinca un rato, de cara a la cámara si no lo están moviendo.
+    pub fn gol(&mut self) {
+        self.festeja = 3.8;
     }
 
     pub fn cuantas(&self) -> usize {
@@ -400,8 +408,10 @@ impl Paseo {
             }
         }
         self.rapidez = v2(self.vel.x, self.vel.z).len();
-        if self.rapidez > 0.25 {
-            let meta = self.vel.x.atan2(self.vel.z);
+        self.festeja = (self.festeja - dt).max(0.0);
+        let posa = self.festeja > 0.0 && self.rapidez < 0.5;
+        if self.rapidez > 0.25 || posa {
+            let meta = if posa { self.yaw + PI } else { self.vel.x.atan2(self.vel.z) };
             let mut d = (meta - self.giro).rem_euclid(TAU);
             if d > PI {
                 d -= TAU;
@@ -462,6 +472,8 @@ impl Paseo {
             Gesto::Salta
         } else if self.rapidez > 0.5 {
             Gesto::Corre
+        } else if self.festeja > 0.0 {
+            Gesto::Celebra
         } else if self.tiempo_quieto > 14.0 {
             Gesto::Sentado
         } else {
@@ -749,7 +761,7 @@ pub fn paracaidas() -> crate::malla::Malla {
     }
     let tallo = pinta(0x7c9a4a, 0.7, Mat::Pelo);
     for s in [-1.0f32, 1.0] {
-        m.tubo(&[v3(0.20 * s, 0.86, 0.06), v3(0.30 * s, 1.35, 0.05), v3(0.42 * s, 1.92, 0.0)], &[0.012, 0.011, 0.009], 5, tallo, true);
+        m.tubo(&[v3(0.325 * s, 0.60, 0.075), v3(0.345 * s, 1.20, 0.05), v3(0.42 * s, 1.92, 0.0)], &[0.013, 0.012, 0.009], 6, tallo, true);
     }
     m
 }

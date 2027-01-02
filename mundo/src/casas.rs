@@ -1,5 +1,6 @@
 //! Casas inventadas. Cada una sale de la semilla de su parcela: estilo, colores, ventanas y jardín.
 //! Dentro de la parcela, +z mira a la calle y el origen está en el centro.
+//! Son de una o dos plantas, nunca más, y sin tinacos.
 
 use crate::malla::*;
 use crate::mates::*;
@@ -116,11 +117,6 @@ impl Obra<'_> {
             let e = 0.035;
             self.m.caja_caras(v3(a.x - e, 0.0, a.y - e), v3(b.x + e, 0.22, b.y + e), k.tono(0.72), 0b110111);
         }
-    }
-
-    fn tinaco(&mut self, p: V3) {
-        let k = pinta(0x24272a, 0.5, Mat::Metal);
-        self.m.torno(p, &[(0.0, 0.0), (0.55, 0.0), (0.58, 0.35), (0.55, 0.75), (0.58, 1.05), (0.30, 1.3), (0.16, 1.36), (0.0, 1.38)], 12, k);
     }
 
     fn condensador(&mut self, p: V3) {
@@ -308,9 +304,8 @@ pub fn casa(m: &mut Malla, p: &Parcela, b: &mut Barrio) {
             o.m.quad(v3(b0, h1 + 0.42, zf - 0.08), v3(b1, h1 + 0.42, zf - 0.08), v3(b1, h1 + 1.0, zf - 0.08), v3(b0, h1 + 1.0, zf - 0.08), k);
             o.m.caja(v3(b0, h1 + 1.0, zf - 0.12), v3(b1, h1 + 1.05, zf - 0.04), OSCURO);
         }
-        if o.az.si(0.7) {
-            o.tinaco(v3(uc + s * 1.6, h2 + 0.02, zub + 1.6));
-        }
+        // Este sorteo ya no decide nada: se queda para que los jardines no cambien.
+        o.az.f();
         o.condensador(v3(uc - s * 1.2, h2 + 0.02, zub + 1.4));
     } else if estilo < 0.90 {
         // ------------------------------------------------ moderna, un nivel, techo inclinado
@@ -557,5 +552,25 @@ mod pruebas {
                 }
             }
         }
+    }
+
+    /// Dos plantas es lo máximo: sobre la segunda solo va el techo, y nada más encima.
+    #[test]
+    fn ninguna_casa_pasa_de_dos_plantas() {
+        let (mut alta, mut ventana) = (0.0f32, 0.0f32);
+        for p in parcelas().iter().filter(|p| habitable(p)) {
+            let mut m = Malla::new();
+            casa(&mut m, p, &mut Barrio::default());
+            let suelo = altura(p.centro);
+            for v in &m.v {
+                alta = alta.max(v.p[1] - suelo);
+                if v.m[0] == Mat::Vidrio as u8 {
+                    ventana = ventana.max(v.p[1] - suelo);
+                }
+            }
+        }
+        println!("la casa más alta mide {alta:.2} m; la ventana más alta llega a {ventana:.2} m");
+        assert!(ventana < 6.1, "hay una ventana a {ventana} m: sería una tercera planta");
+        assert!(alta < 8.1, "una casa mide {alta} m");
     }
 }

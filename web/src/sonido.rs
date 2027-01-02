@@ -173,20 +173,68 @@ impl Sonido {
         if !self.activo {
             return;
         }
-        let toca = || -> Result<(), JsValue> {
-            let mut v = vec![0.0f32; (HZ * 0.7) as usize];
-            for (i, f) in [(0.0, 784.0), (0.11, 988.0), (0.22, 1318.0)] {
-                nota(&mut v, i, 0.38, f, f, (0.0, 0.0), 0.35);
+        let mut v = vec![0.0f32; (HZ * 0.7) as usize];
+        for (i, f) in [(0.0, 784.0), (0.11, 988.0), (0.22, 1318.0)] {
+            nota(&mut v, i, 0.38, f, f, (0.0, 0.0), 0.35);
+        }
+        let _ = self.toca(&v, 0.22);
+    }
+
+    /// Suena una vez lo que se acaba de sintetizar.
+    fn toca(&self, v: &[f32], vol: f32) -> Result<(), JsValue> {
+        let b = self.ctx.create_buffer(1, v.len() as u32, HZ)?;
+        b.copy_to_channel(v, 0)?;
+        let f = self.ctx.create_buffer_source()?;
+        f.set_buffer(Some(&b));
+        let g = self.ctx.create_gain()?;
+        g.gain().set_value(vol);
+        f.connect_with_audio_node(&g)?.connect_with_audio_node(&self.salida)?;
+        f.start()
+    }
+
+    /// Golpe seco y grave, más fuerte mientras más rápido sale.
+    pub fn patada(&self, fuerza: f32) {
+        if self.activo {
+            let mut v = vec![0.0f32; (HZ * 0.14) as usize];
+            nota(&mut v, 0.0, 0.11, 210.0, 75.0, (0.0, 0.0), 0.9);
+            nota(&mut v, 0.0, 0.03, 900.0, 300.0, (0.0, 0.0), 0.25);
+            let _ = self.toca(&v, (0.05 + fuerza * 0.016).min(0.30));
+        }
+    }
+
+    /// El tubo de la portería.
+    pub fn poste(&self) {
+        if self.activo {
+            let mut v = vec![0.0f32; (HZ * 0.6) as usize];
+            for (f, d, k) in [(620.0, 0.5, 0.5), (1490.0, 0.32, 0.3), (2710.0, 0.18, 0.2)] {
+                nota(&mut v, 0.0, d, f, f, (0.0, 0.0), k);
             }
-            let b = self.ctx.create_buffer(1, v.len() as u32, HZ)?;
-            b.copy_to_channel(&v, 0)?;
-            let f = self.ctx.create_buffer_source()?;
-            f.set_buffer(Some(&b));
-            let g = self.ctx.create_gain()?;
-            g.gain().set_value(0.22);
-            f.connect_with_audio_node(&g)?.connect_with_audio_node(&self.salida)?;
-            f.start()
-        };
-        let _ = toca();
+            let _ = self.toca(&v, 0.12);
+        }
+    }
+
+    /// La gente grita el gol y suena una fanfarria corta.
+    pub fn gol(&self) {
+        if !self.activo {
+            return;
+        }
+        let mut az = Azar::new(7);
+        let n = (HZ * 3.0) as usize;
+        // Ruido que pasa por dos resonancias, como una «o» gritada por muchos.
+        let mut v = vec![0.0f32; n];
+        for (f, q, k) in [(480.0f32, 0.994f32, 0.030f32), (860.0, 0.992, 0.018), (2500.0, 0.97, 0.010)] {
+            let (a, b) = (2.0 * q * (TAU * f / HZ).cos(), -q * q);
+            let (mut y1, mut y2) = (0.0f32, 0.0f32);
+            for (i, s) in v.iter_mut().enumerate() {
+                let t = i as f32 / HZ;
+                let y = az.en(-1.0, 1.0) + a * y1 + b * y2;
+                (y2, y1) = (y1, y);
+                *s += y * k * suave(0.0, 0.25, t) * suave(3.0, 1.1, t) * (0.85 + 0.15 * (t * 21.0).sin());
+            }
+        }
+        for (i, d, f) in [(0.10, 0.20, 523.0), (0.27, 0.20, 659.0), (0.44, 0.20, 784.0), (0.61, 0.75, 1047.0)] {
+            nota(&mut v, i, d, f, f, (6.0, 0.004), 0.45);
+        }
+        let _ = self.toca(&v, 0.20);
     }
 }

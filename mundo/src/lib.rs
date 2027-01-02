@@ -13,6 +13,7 @@ pub mod malla;
 pub mod mates;
 pub mod paisaje;
 pub mod parque;
+pub mod pelota;
 pub mod portico;
 pub mod praditos;
 pub mod relieve;
